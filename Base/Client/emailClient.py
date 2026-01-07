@@ -130,10 +130,10 @@ if __name__ == '__main__':
     # --- 邮件配置示例 ---
     SMTP_SERVER = 'smtp.qq.com'  # 例如：QQ邮箱SMTP服务器
     SMTP_PORT = 465             # QQ邮箱SSL端口
-    SENDER_EMAIL = '1124317604@qq.com'  # 你的邮箱
-    SENDER_PASSWORD = 'frjdwipqtygpgefi'  # 你的邮箱授权码，不是登录密码
+    SENDER_EMAIL = os.getenv("SENDER_EMAIL", "")
+    SENDER_PASSWORD = os.getenv("EMAIL_PASSWORD", "")
 
-    RECEIVER_EMAILS = ['2366692214@qq.com', '1053851332@qq.com'] # 收件人列表
+    RECEIVER_EMAILS = []
     EMAIL_SUBJECT = '测试邮件'
     EMAIL_BODY_TEXT = '这是一封测试邮件，由Python脚本发送。'
     EMAIL_BODY_HTML = """
