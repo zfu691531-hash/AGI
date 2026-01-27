@@ -1,13 +1,9 @@
-from typing import Any, AsyncGenerator, Generator, List, Dict, Optional
+from typing import Any, Dict, Optional
 
 from Base.Ai.base.baseEnum import LLMTypeEnum
 from Base.Ai.base.baseLlm import BaseLlm
 from Base.Ai.base.baseSetting import DashScopeConfig
-from openai import OpenAI, AsyncOpenAI
 from Base import settings
-import logging
-
-logger = logging.getLogger(__name__)
 
 
 # noinspection PyTypeChecker
@@ -52,12 +48,13 @@ class QwenLlm(BaseLlm):
             **default_params: 默认参数
         """
         # 处理配置对象和默认参数
-        api_key, base_url, model, default_params = self._process_config(
+        api_key, base_url, model, default_params = super()._process_config(
             api_key=api_key,
             base_url=base_url,
             model=model,
             config=config,
-            default_params=default_params
+            default_params=default_params,
+            base_url_error_msg="未配置Qwen模型的Base_Url"
         )
 
         super().__init__(
@@ -65,70 +62,13 @@ class QwenLlm(BaseLlm):
             model_type=LLMTypeEnum.QWEN,
             **default_params
         )
-        self.async_model_client = None
         self.model = model or settings.dashscope.default_model
         self._api_key = api_key
         self._base_url = base_url
-        self.init_qwen_model_by_open_ai(api_key=api_key, base_url=base_url)
-
-    def init_qwen_model_by_open_ai(self, api_key: str, base_url: str):
-        """初始化 OpenAI 兼容客户端"""
-        timeout = self.default_params.get('timeout', settings.llm.timeout if hasattr(settings, 'llm') else 30.0)
-
-        self.model_client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout)
-        self.async_model_client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout)
-
-        logger.info(
-            f"Qwen 模型初始化成功，"
-            f"模型: {self.model}, "
-            f"Base URL: {base_url}, "
-            f"超时: {timeout}s"
-        )
-
-    @staticmethod
-    def _process_config(
-        api_key: str,
-        base_url: str,
-        model: str,
-        config: Optional[DashScopeConfig],
-        default_params: Dict[str, Any]
-    ) -> tuple:
-        """
-        处理配置对象和参数
-
-        Args:
-            api_key: API 密钥
-            base_url: API 基础 URL
-            model: 模型名称
-            config: DashScope 配置对象
-            default_params: 默认参数字典
-
-        Returns:
-            (api_key, base_url, model, default_params) 元组
-
-        Raises:
-            ValueError: 如果未配置必要的参数
-        """
-        if config:
-            # 从配置对象中提取参数
-            api_key = config.api_key
-            base_url = base_url or config.base_url
-            model = model or config.model
-
-            # 合并配置参数到默认参数
-            config_params = config.to_dict()
-            # 移除不需要传递给父类的配置项
-            config_params.pop('model', None)
-            config_params.pop('api_key', None)
-            config_params.pop('base_url', None)
-            default_params = {**config_params, **default_params}
-        elif base_url is None:
-            raise ValueError("未配置Qwen模型的Base_Url")
-
-        return api_key, base_url, model, default_params
+        self.init_openai_client(api_key=api_key, base_url=base_url, logger_name=__name__)
 
     def init_model(self):
-        """初始化模型（已通过 init_qwen_model_by_open_ai 实现）"""
+        """初始化模型（已通过 init_openai_client 实现）"""
         pass
 
     @property
@@ -140,218 +80,6 @@ class QwenLlm(BaseLlm):
                 return size
         # 默认返回 32768
         return 32768
-
-    def _prepare_params(self, **kwargs: Any) -> Dict[str, Any]:
-        """
-        准备调用参数
-
-        合并默认参数和传入参数，并过滤掉 None 值。
-
-        Args:
-            **kwargs: 传入的参数
-
-        Returns:
-            清理后的参数字典
-        """
-        params = self.default_params.copy()
-        params.update(kwargs)
-
-        # 过滤掉 None 值和不必要的参数
-        params = {k: v for k, v in params.items() if v is not None}
-
-        return params
-
-    def invoke(self, prompt: str, **kwargs: Any) -> str:
-        """
-        同步调用模型
-
-        Args:
-            prompt: 提示文本
-            **kwargs: 额外参数（会覆盖默认配置）
-
-        Returns:
-            模型返回的文本
-
-        Raises:
-            Exception: 调用失败时抛出异常
-        """
-        try:
-            params = self._prepare_params(**kwargs)
-            params.setdefault("model", self.model)
-
-            response = self.model_client.chat.completions.create(
-                messages=[{"role": "user", "content": prompt}],
-                **params
-            )
-
-            content = response.choices[0].message.content
-            logger.debug(f"Invoke 响应: {content[:100] if content else 'empty'}...")
-            return content
-
-        except Exception as e:
-            logger.error(f"Invoke 调用失败: {e}", exc_info=True)
-            raise
-
-    async def ainvoke(self, prompt: str, **kwargs: Any) -> str:
-        """
-        异步调用模型
-
-        Args:
-            prompt: 提示文本
-            **kwargs: 额外参数（会覆盖默认配置）
-
-        Returns:
-            模型返回的文本
-
-        Raises:
-            Exception: 调用失败时抛出异常
-        """
-        try:
-            params = self._prepare_params(**kwargs)
-            params.setdefault("model", self.model)
-
-            response = await self.async_model_client.chat.completions.create(
-                messages=[{"role": "user", "content": prompt}],
-                **params
-            )
-
-            content = response.choices[0].message.content
-            logger.debug(f"AInvoke 响应: {content[:100] if content else 'empty'}...")
-            return content
-
-        except Exception as e:
-            logger.error(f"AInvoke 调用失败: {e}", exc_info=True)
-            raise
-
-    def chat(self, messages: List[Dict[str, str]], **kwargs: Any) -> str:
-        """
-        对话模式同步调用
-
-        Args:
-            messages: 消息列表，格式为 [{"role": "user", "content": "..."}]
-            **kwargs: 额外参数（会覆盖默认配置）
-
-        Returns:
-            模型返回的文本
-
-        Raises:
-            Exception: 调用失败时抛出异常
-        """
-        try:
-            params = self._prepare_params(**kwargs)
-            params.setdefault("model", self.model)
-
-            response = self.model_client.chat.completions.create(
-                messages=messages,
-                **params
-            )
-
-            content = response.choices[0].message.content
-            logger.debug(f"Chat 响应: {content[:100] if content else 'empty'}...")
-            return content
-
-        except Exception as e:
-            logger.error(f"Chat 调用失败: {e}", exc_info=True)
-            raise
-
-    async def achat(self, messages: List[Dict[str, str]], **kwargs: Any) -> str:
-        """
-        对话模式异步调用
-
-        Args:
-            messages: 消息列表，格式为 [{"role": "user", "content": "..."}]
-            **kwargs: 额外参数（会覆盖默认配置）
-
-        Returns:
-            模型返回的文本
-
-        Raises:
-            Exception: 调用失败时抛出异常
-        """
-        try:
-            params = self._prepare_params(**kwargs)
-            params.setdefault("model", self.model)
-
-            response = await self.async_model_client.chat.completions.create(
-                messages=messages,
-                **params
-            )
-
-            content = response.choices[0].message.content
-            logger.debug(f"AChat 响应: {content[:100] if content else 'empty'}...")
-            return content
-
-        except Exception as e:
-            logger.error(f"AChat 调用失败: {e}", exc_info=True)
-            raise
-
-    def stream(self, prompt: str, **kwargs: Any) -> Generator[str, None, None]:
-        """
-        同步流式调用
-
-        Args:
-            prompt: 提示文本
-            **kwargs: 额外参数（会覆盖默认配置）
-
-        Yields:
-            模型返回的文本片段
-
-        Raises:
-            Exception: 调用失败时抛出异常
-        """
-        try:
-            params = self._prepare_params(**kwargs)
-            params.setdefault("model", self.model)
-            params["stream"] = True
-
-            stream = self.model_client.chat.completions.create(
-                messages=[{"role": "user", "content": prompt}],
-                **params
-            )
-
-            for chunk in stream:
-                if chunk.choices and chunk.choices[0].delta.content:
-                    content = chunk.choices[0].delta.content
-                    logger.debug(f"Stream 片段: {content[:50]}...")
-                    yield content
-
-        except Exception as e:
-            logger.error(f"Stream 调用失败: {e}", exc_info=True)
-            raise
-
-    async def astream(self, prompt: str, **kwargs: Any) -> AsyncGenerator[str, None]:
-        """
-        异步流式调用
-
-        Args:
-            prompt: 提示文本
-            **kwargs: 额外参数（会覆盖默认配置）
-
-        Yields:
-            模型返回的文本片段
-
-        Raises:
-            Exception: 调用失败时抛出异常
-        """
-        try:
-            params = self._prepare_params(**kwargs)
-            params.setdefault("model", self.model)
-            params["stream"] = True
-
-            stream = await self.async_model_client.chat.completions.create(
-                messages=[{"role": "user", "content": prompt}],
-                **params
-            )
-
-            async for chunk in stream:
-                if chunk.choices and chunk.choices[0].delta.content:
-                    content = chunk.choices[0].delta.content
-                    logger.debug(f"AStream 片段: {content[:50]}...")
-                    yield content
-
-        except Exception as e:
-            logger.error(f"AStream 调用失败: {e}", exc_info=True)
-            raise
 
     @property
     def supports_streaming(self) -> bool:
@@ -413,7 +141,6 @@ def create_qwen_llm(
 
 
 if __name__ == '__main__':
-    logging.basicConfig(level=logging.INFO)
 
     # 示例：使用便捷函数创建
     llm = create_qwen_llm()
