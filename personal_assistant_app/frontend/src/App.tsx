@@ -89,6 +89,7 @@ import {
 import { PersonaStudio } from "./components/PersonaStudio";
 import { WorkAgentRedesign } from "./pages/WorkAgentRedesign";
 import type {
+  ChatAttachment,
   DiaryEntry,
   KnowledgeFolder,
   LearningAsset,
@@ -133,9 +134,37 @@ interface ConversationThread {
   messages: ChatMessage[];
 }
 
+const chatAttachmentLimitBytes = 10 * 1024 * 1024;
+
+function chatAttachmentKind(file: File): ChatAttachment["kind"] | null {
+  if (file.type.startsWith("image/")) return "image";
+  if (file.type.startsWith("audio/")) return "audio";
+  if (file.type.startsWith("video/")) return "video";
+  return null;
+}
+
+function readAsDataUrl(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error ?? new Error("failed to read file"));
+    reader.readAsDataURL(file);
+  });
+}
+
 type ChatMode = "butler" | "friend" | "assistant" | "digital_twin";
 type ResponseMode = "quick" | "deep_think" | "web_search";
 type AgentTarget = "friend" | "work" | "learning" | "commerce" | "profile";
+type VoiceCaptureState = "idle" | "recording" | "processing" | "speaking";
+type VoiceRecordMode = "quick" | "continuous";
+
+interface SendMessageOptions {
+  message?: string;
+  attachment?: ChatAttachment | null;
+  attachmentName?: string;
+  speakReply?: boolean;
+  continueVoice?: boolean;
+}
 
 type TopPanel = "search" | "notifications" | "settings" | null;
 
@@ -1211,7 +1240,7 @@ export default function App() {
             {activePage === "commerce" && <CommercePage />}
             {activePage === "profile" && <ProfilePage profile={profile} onProfileChange={setProfile} />}
           </main>
-          {activePage !== "profile" && <AgentCommandDock activePage={activePage} profile={profile} />}
+          {activePage === "learning" && <AgentCommandDock activePage={activePage} profile={profile} />}
         </div>
         {topPanel && (
           <TopUtilityPanel
@@ -1576,9 +1605,23 @@ function FriendPage({
   const [agentTarget, setAgentTarget] = useState<AgentTarget>("friend");
   const [streamMeta, setStreamMeta] = useState("长期记忆已就绪");
   const [attachmentName, setAttachmentName] = useState("");
+  const [attachmentPayload, setAttachmentPayload] = useState<ChatAttachment | null>(null);
   const [voiceMode, setVoiceMode] = useState(false);
+  const [voiceCaptureState, setVoiceCaptureState] = useState<VoiceCaptureState>("idle");
+  const [voiceLevel, setVoiceLevel] = useState(0);
+  const [continuousVoiceActive, setContinuousVoiceActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
+  const voiceSubmitOnStopRef = useRef(false);
+  const voiceRecordModeRef = useRef<VoiceRecordMode>("quick");
+  const voiceAnimationRef = useRef<number | null>(null);
+  const voiceAudioContextRef = useRef<AudioContext | null>(null);
+  const continuousVoiceRef = useRef(false);
+  const isSendingRef = useRef(false);
+  const voiceCaptureStateRef = useRef<VoiceCaptureState>("idle");
   const [conversations, setConversations] = useState<ConversationThread[]>([
     { id: initialSessionIdRef.current, title: "个人 AI 产品讨论", summary: "第二大脑、跨场景记忆与个人成长", updatedAt: "19:45", messages: [] },
     { id: `session_${crypto.randomUUID()}`, title: "今日工作安排", summary: "把复杂任务拆成可执行卡片", updatedAt: "17:20", messages: [] },
@@ -1627,6 +1670,20 @@ function FriendPage({
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ block: "end" });
   }, [messages]);
+
+  useEffect(() => {
+    isSendingRef.current = isSending;
+  }, [isSending]);
+
+  useEffect(() => {
+    voiceCaptureStateRef.current = voiceCaptureState;
+  }, [voiceCaptureState]);
+
+  useEffect(() => () => {
+    continuousVoiceRef.current = false;
+    cleanupVoiceCapture();
+    stopVoicePlayback();
+  }, []);
 
   function storeConversationMessages(updater: (items: ChatMessage[]) => ChatMessage[]) {
     setMessages((items) => {
@@ -1684,16 +1741,285 @@ function FriendPage({
     setStatus("会话已切换");
   }
 
-  async function sendMessage() {
-    const trimmed = input.trim();
-    if (!trimmed || isSending) return;
-    const outbound = attachmentName ? `${trimmed}\n\n[附件：${attachmentName}]` : trimmed;
+  function pickRecordingMimeType() {
+    if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) return "";
+    return ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+  }
+
+  function cleanupVoiceCapture() {
+    if (voiceAnimationRef.current !== null) {
+      cancelAnimationFrame(voiceAnimationRef.current);
+      voiceAnimationRef.current = null;
+    }
+    if (voiceAudioContextRef.current) {
+      void voiceAudioContextRef.current.close().catch(() => undefined);
+      voiceAudioContextRef.current = null;
+    }
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current = null;
+    mediaRecorderRef.current = null;
+    setVoiceLevel(0);
+  }
+
+  function stopVoicePlayback() {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    if (voiceCaptureStateRef.current === "speaking") {
+      setVoiceCaptureState("idle");
+    }
+  }
+
+  function speakAssistantReply(text: string, continueAfterSpeech: boolean) {
+    const spokenText = text.replace(/\s+/g, " ").trim();
+    if (!spokenText) {
+      if (continueAfterSpeech && continuousVoiceRef.current) void startVoiceRecording("continuous");
+      return;
+    }
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      if (continueAfterSpeech && continuousVoiceRef.current) void startVoiceRecording("continuous");
+      return;
+    }
+    stopVoicePlayback();
+    const utterance = new SpeechSynthesisUtterance(spokenText.slice(0, 1800));
+    utterance.lang = /[\u4e00-\u9fff]/.test(spokenText) ? "zh-CN" : "en-US";
+    utterance.rate = 1.02;
+    utterance.pitch = 1;
+    utterance.onstart = () => {
+      setVoiceCaptureState("speaking");
+      setStatus("语音对话 · 正在朗读");
+    };
+    utterance.onend = () => {
+      setVoiceCaptureState("idle");
+      if (continueAfterSpeech && continuousVoiceRef.current) {
+        window.setTimeout(() => void startVoiceRecording("continuous"), 280);
+      }
+    };
+    utterance.onerror = () => {
+      setVoiceCaptureState("idle");
+      if (continueAfterSpeech && continuousVoiceRef.current) {
+        window.setTimeout(() => void startVoiceRecording("continuous"), 280);
+      }
+    };
+    window.speechSynthesis.speak(utterance);
+  }
+
+  function watchVoiceLevel(stream: MediaStream, mode: VoiceRecordMode) {
+    const AudioContextCtor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextCtor) return;
+    const audioContext = new AudioContextCtor();
+    const analyser = audioContext.createAnalyser();
+    const source = audioContext.createMediaStreamSource(stream);
+    source.connect(analyser);
+    analyser.fftSize = 512;
+    const data = new Uint8Array(analyser.fftSize);
+    const startedAt = Date.now();
+    let lastSoundAt = Date.now();
+    voiceAudioContextRef.current = audioContext;
+
+    const tick = () => {
+      analyser.getByteTimeDomainData(data);
+      let sum = 0;
+      for (const value of data) {
+        const normalized = (value - 128) / 128;
+        sum += normalized * normalized;
+      }
+      const level = Math.min(1, Math.sqrt(sum / data.length) * 5);
+      setVoiceLevel(level);
+      if (level > 0.12) lastSoundAt = Date.now();
+      const elapsed = Date.now() - startedAt;
+      const silentFor = Date.now() - lastSoundAt;
+      if (mode === "continuous" && elapsed > 1300 && silentFor > 1500) {
+        stopVoiceRecording(true);
+        return;
+      }
+      if (elapsed > 60_000) {
+        stopVoiceRecording(true);
+        return;
+      }
+      voiceAnimationRef.current = requestAnimationFrame(tick);
+    };
+    voiceAnimationRef.current = requestAnimationFrame(tick);
+  }
+
+  async function submitRecordedVoice(blob: Blob, mode: VoiceRecordMode) {
+    if (blob.size < 900) {
+      setVoiceCaptureState("idle");
+      setStatus(mode === "continuous" ? "没听清，继续听" : "录音太短");
+      if (mode === "continuous" && continuousVoiceRef.current) {
+        window.setTimeout(() => void startVoiceRecording("continuous"), 500);
+      }
+      return;
+    }
+    setVoiceCaptureState("processing");
+    setStatus("语音处理中");
+    try {
+      const url = await readAsDataUrl(blob);
+      const mimeType = blob.type || "audio/webm";
+      const extension = mimeType.includes("mp4") ? "m4a" : mimeType.includes("ogg") ? "ogg" : "webm";
+      const attachment: ChatAttachment = {
+        kind: "audio",
+        url,
+        name: `voice-${Date.now()}.${extension}`,
+        mime_type: mimeType,
+      };
+      await sendMessage({
+        message: "请转写这段语音，并根据内容回复我。",
+        attachment,
+        attachmentName: "语音输入",
+        speakReply: mode === "continuous",
+        continueVoice: mode === "continuous",
+      });
+      if (mode === "quick") setVoiceCaptureState("idle");
+    } catch {
+      setVoiceCaptureState("idle");
+      setStatus("语音处理失败");
+      if (mode === "continuous" && continuousVoiceRef.current) {
+        window.setTimeout(() => void startVoiceRecording("continuous"), 800);
+      }
+    }
+  }
+
+  async function startVoiceRecording(mode: VoiceRecordMode) {
+    if (isSendingRef.current || voiceCaptureStateRef.current === "recording") return;
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setStatus("当前浏览器不支持录音");
+      return;
+    }
+    stopVoicePlayback();
+    setVoiceMode(true);
+    setAttachmentName("");
+    setAttachmentPayload(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const mimeType = pickRecordingMimeType();
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      voiceChunksRef.current = [];
+      voiceSubmitOnStopRef.current = true;
+      voiceRecordModeRef.current = mode;
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) voiceChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        const chunks = voiceChunksRef.current;
+        const shouldSubmit = voiceSubmitOnStopRef.current;
+        const recordMode = voiceRecordModeRef.current;
+        const type = recorder.mimeType || mimeType || "audio/webm";
+        cleanupVoiceCapture();
+        if (!shouldSubmit) {
+          setVoiceCaptureState("idle");
+          return;
+        }
+        void submitRecordedVoice(new Blob(chunks, { type }), recordMode);
+      };
+      recorder.start();
+      setVoiceCaptureState("recording");
+      setStatus(mode === "continuous" ? "语音对话 · 正在听" : "正在录音");
+      watchVoiceLevel(stream, mode);
+    } catch {
+      cleanupVoiceCapture();
+      setVoiceCaptureState("idle");
+      setStatus("无法访问麦克风");
+      if (mode === "continuous") {
+        continuousVoiceRef.current = false;
+        setContinuousVoiceActive(false);
+      }
+    }
+  }
+
+  function stopVoiceRecording(submit: boolean) {
+    voiceSubmitOnStopRef.current = submit;
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      recorder.stop();
+    } else {
+      cleanupVoiceCapture();
+      setVoiceCaptureState("idle");
+    }
+  }
+
+  function toggleQuickVoiceRecording() {
+    if (voiceCaptureState === "recording") {
+      stopVoiceRecording(true);
+      return;
+    }
+    if (continuousVoiceActive) {
+      stopVoiceConversation();
+      return;
+    }
+    void startVoiceRecording("quick");
+  }
+
+  function startVoiceConversation() {
+    continuousVoiceRef.current = true;
+    setContinuousVoiceActive(true);
+    setVoiceMode(true);
+    void startVoiceRecording("continuous");
+  }
+
+  function stopVoiceConversation() {
+    continuousVoiceRef.current = false;
+    setContinuousVoiceActive(false);
+    setVoiceMode(false);
+    if (voiceCaptureStateRef.current === "recording") {
+      stopVoiceRecording(false);
+    }
+    stopVoicePlayback();
+    setVoiceCaptureState("idle");
+    setStatus("语音对话已结束");
+  }
+
+  function toggleVoiceConversation() {
+    if (continuousVoiceActive) {
+      stopVoiceConversation();
+    } else {
+      startVoiceConversation();
+    }
+  }
+
+  async function handleChatAttachmentChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const kind = chatAttachmentKind(file);
+    setAttachmentName(file.name);
+    setAttachmentPayload(null);
+    if (!kind) {
+      setStatus("已附加文件名 · 当前仅图片、音频、视频会进入模型");
+      return;
+    }
+    if (file.size > chatAttachmentLimitBytes) {
+      setAttachmentName("");
+      setStatus("附件超过 10MB，请换一个更小的文件");
+      return;
+    }
+    try {
+      const url = await readAsDataUrl(file);
+      setAttachmentPayload({ kind, url, name: file.name, mime_type: file.type });
+      setVoiceMode(kind === "audio");
+      setStatus(kind === "audio" ? "语音已附加 · 将先转写" : "多模态附件已附加");
+    } catch {
+      setAttachmentName("");
+      setStatus("附件读取失败");
+    }
+  }
+
+  async function sendMessage(options: SendMessageOptions = {}) {
+    const activeAttachment = options.attachment !== undefined ? options.attachment : attachmentPayload;
+    const activeAttachmentName = options.attachmentName ?? attachmentName;
+    const trimmed = (options.message ?? input).trim();
+    if ((!trimmed && !activeAttachment) || isSendingRef.current) return;
+    const promptText = trimmed || (activeAttachment?.kind === "audio" ? "请转写这段语音，并根据内容回复我。" : "请帮我理解这个附件。");
+    const outbound = activeAttachmentName ? `${promptText}\n\n[附件：${activeAttachmentName}]` : promptText;
     const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", content: outbound, time: nowTime() };
     const assistantId = crypto.randomUUID();
     const history = [...messages, userMessage].slice(-8).map((message) => ({
       role: message.role,
       content: message.content,
     }));
+    let replyForSpeech = "";
     setInput("");
     setIsSending(true);
     storeConversationMessages((items) => [
@@ -1715,6 +2041,7 @@ function FriendPage({
           conversation_summary: conversations.find((item) => item.id === sessionId)?.summary ?? "",
           conversation_history: history,
           recent_turns: 8,
+          attachments: activeAttachment ? [activeAttachment] : undefined,
         },
         {
           onMeta: (meta) => {
@@ -1727,6 +2054,7 @@ function FriendPage({
             }
           },
           onToken: (delta) => {
+            replyForSpeech += delta;
             storeConversationMessages((items) =>
               items.map((message) =>
                 message.id === assistantId ? { ...message, content: `${message.content}${delta}` } : message,
@@ -1746,6 +2074,7 @@ function FriendPage({
         },
       );
       if (fallback?.reply) {
+        replyForSpeech = fallback.reply;
         storeConversationMessages((items) =>
           items.map((message) =>
             message.id === assistantId ? { ...message, content: fallback.reply, streaming: false, time: nowTime() } : message,
@@ -1753,14 +2082,22 @@ function FriendPage({
         );
         setMemoryCandidates(fallback.memory_candidates);
       }
+      if (options.speakReply && replyForSpeech.trim()) {
+        speakAssistantReply(replyForSpeech, Boolean(options.continueVoice));
+      } else if (options.continueVoice && continuousVoiceRef.current) {
+        window.setTimeout(() => void startVoiceRecording("continuous"), 450);
+      }
     } catch (error) {
       storeConversationMessages((items) => [
         ...items.filter((message) => message.id !== assistantId),
         { id: crypto.randomUUID(), role: "ai", content: `我这边暂时连不上个人网关，但你的这句话我先接住：${outbound}`, time: nowTime() },
       ]);
       setStatus("本地模式");
+      if (options.continueVoice) stopVoiceConversation();
     } finally {
       setAttachmentName("");
+      setAttachmentPayload(null);
+      if (!continuousVoiceRef.current) setVoiceMode(false);
       setIsSending(false);
     }
   }
@@ -1816,6 +2153,17 @@ function FriendPage({
       prompt: "复盘今天的状态，并帮我安排晚上最重要的一件事。",
     },
   ];
+  const voiceStateLabel =
+    voiceCaptureState === "recording"
+      ? "正在听"
+      : voiceCaptureState === "processing"
+        ? "转写中"
+        : voiceCaptureState === "speaking"
+          ? "正在说"
+          : continuousVoiceActive
+            ? "待命"
+            : "空闲";
+  const canSend = Boolean(input.trim() || attachmentPayload);
 
   return (
     <div className={appClassName}>
@@ -1897,6 +2245,15 @@ function FriendPage({
           </div>
 
           <div className="ai-redesign-topbar-actions">
+            <button
+              className={cx("ai-redesign-voice-session-button", continuousVoiceActive && "active", voiceCaptureState !== "idle" && "live")}
+              onClick={toggleVoiceConversation}
+              title={continuousVoiceActive ? "结束语音对话" : "开启连续语音对话"}
+            >
+              {voiceCaptureState === "processing" ? <Loader2 className="spin" size={16} /> : <Mic size={16} />}
+              <span>{continuousVoiceActive ? "结束语音" : "语音对话"}</span>
+              <i>{voiceStateLabel}</i>
+            </button>
             <button
               className="ai-redesign-mode-button"
               onClick={() => {
@@ -1989,6 +2346,36 @@ function FriendPage({
 
             <div className="ai-redesign-composer-wrap">
               <div className="ai-redesign-composer">
+                {(continuousVoiceActive || voiceCaptureState !== "idle") && (
+                  <div className={cx("ai-redesign-voice-panel", voiceCaptureState)}>
+                    <span className="ai-redesign-voice-state">
+                      <Mic size={15} />
+                      {continuousVoiceActive ? "连续语音" : "语音输入"} · {voiceStateLabel}
+                    </span>
+                    <div className="ai-redesign-voice-wave" aria-hidden="true">
+                      {Array.from({ length: 12 }).map((_, index) => (
+                        <i
+                          key={index}
+                          style={{ height: `${7 + Math.max(0.06, voiceLevel) * (index % 4 === 0 ? 24 : index % 3 === 0 ? 18 : 13)}px` }}
+                        />
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (continuousVoiceActive) {
+                          stopVoiceConversation();
+                        } else if (voiceCaptureState === "recording") {
+                          stopVoiceRecording(true);
+                        } else {
+                          stopVoicePlayback();
+                        }
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                )}
                 <textarea
                   value={input}
                   onChange={(event) => setInput(event.target.value)}
@@ -1998,10 +2385,10 @@ function FriendPage({
                       void sendMessage();
                     }
                   }}
-                  placeholder={voiceMode ? "语音模式已开启，可以先用文字模拟输入语音内容。" : "和小知聊点什么……"}
+                  placeholder={continuousVoiceActive ? "语音对话进行中，也可以随时输入文字。" : voiceMode ? "点击麦克风录音，或继续输入文字。" : "和小知聊点什么……"}
                   rows={1}
                 />
-                <button className="ai-redesign-send-button" onClick={sendMessage} disabled={isSending || !input.trim()} title="发送">
+                <button className="ai-redesign-send-button" onClick={() => void sendMessage()} disabled={isSending || !canSend} title="发送">
                   {isSending ? <Loader2 className="spin" size={18} /> : <Send size={18} />}
                 </button>
                 <div className="ai-redesign-composer-toolbar">
@@ -2048,8 +2435,15 @@ function FriendPage({
                   <div className="ai-redesign-tool-row">
                     <button title="添加快记" onClick={startQuickNote}><Plus size={18} /></button>
                     <button title="附件" onClick={() => fileInputRef.current?.click()}><Paperclip size={18} /></button>
-                    <button className={voiceMode ? "active" : ""} title="语音" onClick={() => setVoiceMode((value) => !value)}><Mic size={18} /></button>
-                    <input ref={fileInputRef} type="file" hidden onChange={(event) => setAttachmentName(event.target.files?.[0]?.name ?? "")} />
+                    <button
+                      className={cx((voiceMode || voiceCaptureState === "recording") && "active", voiceCaptureState === "recording" && "recording")}
+                      title={voiceCaptureState === "recording" ? "停止录音并发送" : "录音发送"}
+                      onClick={toggleQuickVoiceRecording}
+                      disabled={isSending && voiceCaptureState !== "recording"}
+                    >
+                      {voiceCaptureState === "processing" && !continuousVoiceActive ? <Loader2 className="spin" size={18} /> : <Mic size={18} />}
+                    </button>
+                    <input ref={fileInputRef} type="file" hidden accept="image/*,audio/*,video/*" onChange={handleChatAttachmentChange} />
                   </div>
                   <span className="ai-redesign-char-count">{input.length} / 3,000</span>
                 </div>
@@ -3034,7 +3428,13 @@ function LearningWorkbenchPage() {
               <button title="搜索课程">
                 <Search size={14} />
               </button>
-              <button title="编辑计划" onClick={() => setPlanOpen(true)}>
+              <button
+                title="编辑计划"
+                onClick={() => {
+                  setPlanDraft(workspace.plan ?? []);
+                  setPlanOpen(true);
+                }}
+              >
                 <Pencil size={14} />
               </button>
             </div>
@@ -3123,7 +3523,60 @@ function LearningWorkbenchPage() {
           </section>
         </aside>
 
-        <main className="learning-paper-pane">
+        <main className={cx("learning-paper-pane", planOpen && "plan-mode")}>
+          {planOpen && (
+            <section className="learning-plan-page">
+              <div className="learning-plan-page-head">
+                <div>
+                  <span>LEARNING PLAN</span>
+                  <h2>可编辑学习计划</h2>
+                  <p>把学习安排放在主工作区里编辑，时间、任务、细节和状态都能一次看清。</p>
+                </div>
+                <div className="learning-plan-page-actions">
+                  <button className="outline-button" onClick={() => setPlanOpen(false)}>
+                    <X size={17} />
+                    返回课程
+                  </button>
+                  <button className="primary-button" onClick={() => void savePlan()} disabled={loading}>
+                    <Check size={17} />
+                    保存计划
+                  </button>
+                </div>
+              </div>
+              <div className="learning-plan-editor-table">
+                <div className="learning-plan-editor-labels">
+                  <span>时间</span>
+                  <span>任务</span>
+                  <span>学习细节</span>
+                  <span>状态</span>
+                </div>
+                <div className="plan-editor-list">
+                  {(planDraft.length ? planDraft : workspace.plan).map((item, index) => (
+                    <div className="plan-editor-row" key={item.id}>
+                      <input aria-label="计划时间" value={item.time} onChange={(event) => updatePlanItem(index, { time: event.target.value })} />
+                      <input aria-label="计划标题" value={item.title} onChange={(event) => updatePlanItem(index, { title: event.target.value })} />
+                      <textarea aria-label="计划细节" value={item.detail} onChange={(event) => updatePlanItem(index, { detail: event.target.value })} />
+                      <select
+                        aria-label="计划状态"
+                        value={item.status}
+                        onChange={(event) => updatePlanItem(index, { status: event.target.value as LearningPlanItem["status"] })}
+                      >
+                        {(["next", "planned", "done", "auto"] as const).map((status) => (
+                          <option key={status} value={status}>
+                            {planStatusLabel(status)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <button className="learning-plan-add-row" onClick={addPlanItem}>
+                <Plus size={17} />
+                添加一个学习安排
+              </button>
+            </section>
+          )}
           <div className="learning-paper-toolbar">
             <span>
               <i />
@@ -3426,50 +3879,6 @@ function LearningWorkbenchPage() {
         </main>
       </section>
 
-      {planOpen && (
-        <div className="floating-backdrop" onMouseDown={() => setPlanOpen(false)}>
-          <section className="plan-drawer" onMouseDown={(event) => event.stopPropagation()}>
-            <div className="panel-head">
-              <div>
-                <span>LEARNING PLAN</span>
-                <h2>可编辑学习计划</h2>
-              </div>
-              <button className="panel-close" onClick={() => setPlanOpen(false)} title="关闭">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="plan-editor-list">
-              {planDraft.map((item, index) => (
-                <div className="plan-editor-row" key={item.id}>
-                  <input value={item.time} onChange={(event) => updatePlanItem(index, { time: event.target.value })} />
-                  <input value={item.title} onChange={(event) => updatePlanItem(index, { title: event.target.value })} />
-                  <textarea value={item.detail} onChange={(event) => updatePlanItem(index, { detail: event.target.value })} />
-                  <select
-                    value={item.status}
-                    onChange={(event) => updatePlanItem(index, { status: event.target.value as LearningPlanItem["status"] })}
-                  >
-                    {(["next", "planned", "done", "auto"] as const).map((status) => (
-                      <option key={status} value={status}>
-                        {planStatusLabel(status)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ))}
-            </div>
-            <div className="plan-drawer-actions">
-              <button className="outline-button" onClick={addPlanItem}>
-                <Plus size={17} />
-                添加
-              </button>
-              <button className="primary-button" onClick={() => void savePlan()} disabled={loading}>
-                <Check size={17} />
-                保存计划
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
     </div>
   );
 }

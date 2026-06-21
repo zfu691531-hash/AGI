@@ -1,4 +1,5 @@
 import type {
+  ChatAttachment,
   CommerceRecommendResponse,
   FriendChatResponse,
   LearningAsset,
@@ -54,6 +55,7 @@ export type FriendChatPayload = {
   conversation_summary?: string;
   conversation_history?: Array<{ role: "ai" | "user"; content: string }>;
   recent_turns?: number;
+  attachments?: ChatAttachment[];
 };
 
 type StreamHandlers = {
@@ -85,7 +87,13 @@ export async function streamChatWithFriend(payload: FriendChatPayload, handlers:
     body: JSON.stringify(payload),
   });
   if (!response.ok || !response.body) {
-    return chatWithFriend(payload.message, payload.session_id, payload.allow_memory_write ?? true);
+    return parseResponse<FriendChatResponse>(
+      await fetch(`${API_BASE}/v1/friend/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }),
+    );
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();

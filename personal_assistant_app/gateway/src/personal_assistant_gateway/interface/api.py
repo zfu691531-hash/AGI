@@ -55,6 +55,28 @@ class GatewayConfig:
         or ""
     )
     llm_timeout_seconds: float = float(os.getenv("PERSONAL_ASSISTANT_LLM_TIMEOUT", "45"))
+    aliyun_api_key: str = (
+        os.getenv("PERSONAL_ASSISTANT_ALIYUN_API_KEY")
+        or os.getenv("DASHSCOPE_API_KEY")
+        or os.getenv("ALIYUN_API_KEY")
+        or ""
+    )
+    aliyun_base_url: str = (
+        os.getenv("PERSONAL_ASSISTANT_ALIYUN_BASE_URL")
+        or os.getenv("DASHSCOPE_BASE_URL")
+        or "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    )
+    aliyun_multimodal_model: str = (
+        os.getenv("PERSONAL_ASSISTANT_ALIYUN_MULTIMODAL_MODEL")
+        or os.getenv("DASHSCOPE_MULTIMODAL_MODEL")
+        or "qwen3-vl-plus"
+    )
+    aliyun_asr_model: str = (
+        os.getenv("PERSONAL_ASSISTANT_ALIYUN_ASR_MODEL")
+        or os.getenv("DASHSCOPE_ASR_MODEL")
+        or "qwen3-asr-flash"
+    )
+    aliyun_timeout_seconds: float = float(os.getenv("PERSONAL_ASSISTANT_ALIYUN_TIMEOUT", "60"))
     preferences_path: Path = Path(
         os.getenv("PERSONAL_ASSISTANT_PREFS", ".commerce_state/personal_assistant_preferences.json")
     )
@@ -73,6 +95,13 @@ class ChatTurnRequest(BaseModel):
     content: str = Field(min_length=1, max_length=2400)
 
 
+class ChatAttachmentRequest(BaseModel):
+    kind: Literal["image", "video", "audio"]
+    url: str = Field(min_length=1, max_length=16_000_000)
+    name: str = Field(default="", max_length=180)
+    mime_type: str = Field(default="", max_length=120)
+
+
 class FriendChatRequest(UserScopedRequest):
     message: str
     session_id: str = Field(default_factory=lambda: new_id("session"))
@@ -84,6 +113,14 @@ class FriendChatRequest(UserScopedRequest):
     conversation_summary: str = Field(default="", max_length=1200)
     conversation_history: list[ChatTurnRequest] = Field(default_factory=list, max_length=16)
     recent_turns: int = Field(default=8, ge=2, le=16)
+    attachments: list[ChatAttachmentRequest] = Field(default_factory=list, max_length=4)
+
+
+class AsrTranscribeRequest(BaseModel):
+    audio_url: str | None = Field(default=None, max_length=16_000_000)
+    audio_data_url: str | None = Field(default=None, max_length=16_000_000)
+    language: str | None = Field(default=None, max_length=16)
+    enable_itn: bool = False
 
 
 class DiaryScheduleRequest(UserScopedRequest):
@@ -600,6 +637,13 @@ def _commerce_url(config: GatewayConfig, path: str) -> str:
     return f"{config.commerce_base_url.rstrip('/')}{path}"
 
 
+def _chat_completions_endpoint(base_url: str) -> str:
+    endpoint = base_url.rstrip("/")
+    if not endpoint.endswith("/chat/completions"):
+        endpoint = f"{endpoint}/chat/completions"
+    return endpoint
+
+
 def _llm_settings(config: GatewayConfig) -> dict[str, str] | None:
     api_key = config.llm_api_key.strip()
     if not api_key:
@@ -607,14 +651,18 @@ def _llm_settings(config: GatewayConfig) -> dict[str, str] | None:
     base_url = config.llm_base_url.strip()
     model = config.llm_model.strip()
     if not base_url:
-        base_url = "https://api.deepseek.com" if os.getenv("DEEPSEEK_API_KEY") else "https://api.openai.com/v1"
+        base_url = (
+            "https://api.openai.com/v1"
+            if os.getenv("OPENAI_API_KEY")
+            and not (os.getenv("DEEPSEEK_API_KEY") or os.getenv("PERSONAL_ASSISTANT_LLM_API_KEY") or os.getenv("LLM_API_KEY"))
+            else "https://api.deepseek.com"
+        )
     if not model:
-        model = "deepseek-chat" if "deepseek" in base_url.lower() else "gpt-4o-mini"
+        model = "deepseek-v4-flash" if "deepseek" in base_url.lower() else "gpt-4o-mini"
     endpoint = base_url.rstrip("/")
     if "api.openai.com" in endpoint and not endpoint.endswith("/v1") and "/v1/" not in endpoint:
         endpoint = f"{endpoint}/v1"
-    if not endpoint.endswith("/chat/completions"):
-        endpoint = f"{endpoint}/chat/completions"
+    endpoint = _chat_completions_endpoint(endpoint)
     provider = "deepseek" if "deepseek" in base_url.lower() or "deepseek" in model.lower() else "openai-compatible"
     return {
         "api_key": api_key,
@@ -622,6 +670,21 @@ def _llm_settings(config: GatewayConfig) -> dict[str, str] | None:
         "endpoint": endpoint,
         "model": model,
         "provider": provider,
+    }
+
+
+def _aliyun_settings(config: GatewayConfig, capability: Literal["multimodal", "asr"]) -> dict[str, str] | None:
+    api_key = config.aliyun_api_key.strip()
+    if not api_key:
+        return None
+    model = config.aliyun_asr_model if capability == "asr" else config.aliyun_multimodal_model
+    return {
+        "api_key": api_key,
+        "base_url": config.aliyun_base_url.rstrip("/"),
+        "endpoint": _chat_completions_endpoint(config.aliyun_base_url),
+        "model": model,
+        "provider": "aliyun-dashscope",
+        "capability": capability,
     }
 
 
@@ -635,6 +698,24 @@ def _llm_health(config: GatewayConfig) -> dict[str, Any]:
     return {
         "status": "configured",
         "provider": settings["provider"],
+        "base_url": settings["base_url"],
+        "model": settings["model"],
+    }
+
+
+def _aliyun_health(config: GatewayConfig, capability: Literal["multimodal", "asr"]) -> dict[str, Any]:
+    settings = _aliyun_settings(config, capability)
+    if not settings:
+        return {
+            "status": "not_configured",
+            "provider": "aliyun-dashscope",
+            "capability": capability,
+            "message": "Set PERSONAL_ASSISTANT_ALIYUN_API_KEY, DASHSCOPE_API_KEY or ALIYUN_API_KEY.",
+        }
+    return {
+        "status": "configured",
+        "provider": settings["provider"],
+        "capability": capability,
         "base_url": settings["base_url"],
         "model": settings["model"],
     }
@@ -709,6 +790,174 @@ def _extract_llm_content(data: dict[str, Any]) -> str:
         return ""
     message = choices[0].get("message") or {}
     return str(message.get("content") or choices[0].get("text") or "")
+
+
+def _extract_llm_annotations(data: dict[str, Any]) -> list[dict[str, Any]]:
+    choices = data.get("choices") or []
+    if not choices:
+        return []
+    message = choices[0].get("message") or {}
+    annotations = message.get("annotations") or []
+    return annotations if isinstance(annotations, list) else []
+
+
+def _audio_format_from_mime(mime_type: str) -> str | None:
+    mime = mime_type.lower()
+    if "wav" in mime:
+        return "wav"
+    if "mpeg" in mime or "mp3" in mime:
+        return "mp3"
+    if "mp4" in mime or "m4a" in mime:
+        return "m4a"
+    if "webm" in mime:
+        return "webm"
+    if "ogg" in mime:
+        return "ogg"
+    if "flac" in mime:
+        return "flac"
+    return None
+
+
+def _transcribe_audio_source(
+    config: GatewayConfig,
+    audio_source: str,
+    *,
+    mime_type: str = "",
+    language: str | None = None,
+    enable_itn: bool = False,
+) -> dict[str, Any]:
+    settings = _aliyun_settings(config, "asr")
+    if not settings:
+        raise UpstreamUnavailable("Aliyun ASR API key is not configured")
+    input_audio: dict[str, Any] = {"data": audio_source}
+    audio_format = _audio_format_from_mime(mime_type)
+    if audio_format:
+        input_audio["format"] = audio_format
+    payload: dict[str, Any] = {
+        "model": settings["model"],
+        "messages": [
+            {
+                "role": "user",
+                "content": [{"type": "input_audio", "input_audio": input_audio}],
+            }
+        ],
+    }
+    asr_options: dict[str, Any] = {}
+    if language:
+        asr_options["language"] = language
+    if enable_itn:
+        asr_options["enable_itn"] = True
+    if asr_options:
+        payload["asr_options"] = asr_options
+    try:
+        with httpx.Client(timeout=config.aliyun_timeout_seconds, trust_env=False) as client:
+            response = client.post(settings["endpoint"], headers=_llm_headers(settings), json=payload)
+            response.raise_for_status()
+            body = response.json()
+    except Exception as exc:  # noqa: BLE001
+        raise UpstreamUnavailable(f"Aliyun ASR request failed: {exc}") from exc
+    text = _extract_llm_content(body).strip()
+    if not text:
+        raise UpstreamUnavailable("Aliyun ASR returned an empty transcript")
+    return {
+        "text": text,
+        "annotations": _extract_llm_annotations(body),
+        "model": settings["model"],
+        "provider": settings["provider"],
+    }
+
+
+def _transcribe_audio_attachment(config: GatewayConfig, attachment: ChatAttachmentRequest) -> dict[str, Any]:
+    return _transcribe_audio_source(
+        config,
+        attachment.url,
+        mime_type=attachment.mime_type,
+        enable_itn=True,
+    )
+
+
+def _visual_attachments(request: FriendChatRequest) -> list[ChatAttachmentRequest]:
+    return [attachment for attachment in request.attachments if attachment.kind in {"image", "video"}]
+
+
+def _audio_attachments(request: FriendChatRequest) -> list[ChatAttachmentRequest]:
+    return [attachment for attachment in request.attachments if attachment.kind == "audio"]
+
+
+def _attachment_label(attachment: ChatAttachmentRequest) -> str:
+    return attachment.name or attachment.mime_type or attachment.kind
+
+
+def _multimodal_user_text(
+    request: FriendChatRequest,
+    memory_sources: list[dict[str, Any]],
+    transcripts: list[dict[str, Any]],
+) -> str:
+    memory_text = "\n".join(
+        f"- {item.get('title', 'memory')}: {item.get('content', '')}"
+        for item in memory_sources[:5]
+        if item.get("content")
+    )
+    transcript_text = "\n".join(
+        f"- {_attachment_label(item['attachment'])}: {item['text']}"
+        for item in transcripts
+        if item.get("text")
+    )
+    attachment_names = ", ".join(_attachment_label(item) for item in request.attachments)
+    sections = [
+        "Reply in the same language as the user. Do not reveal implementation details or API keys.",
+        f"User message: {request.message}",
+        f"Agent target: {request.agent_target}",
+        f"Attachments: {attachment_names or 'none'}",
+    ]
+    if transcript_text:
+        sections.append(f"Audio transcripts:\n{transcript_text}")
+    if request.conversation_summary:
+        sections.append(f"Conversation summary: {request.conversation_summary}")
+    if memory_text:
+        sections.append(f"Relevant long-term memory:\n{memory_text}")
+    return "\n\n".join(sections)
+
+
+def _generate_multimodal_reply(
+    config: GatewayConfig,
+    request: FriendChatRequest,
+    visual_attachments: list[ChatAttachmentRequest],
+    memory_sources: list[dict[str, Any]],
+    transcripts: list[dict[str, Any]],
+) -> str:
+    settings = _aliyun_settings(config, "multimodal")
+    if not settings:
+        raise UpstreamUnavailable("Aliyun multimodal API key is not configured")
+    content: list[dict[str, Any]] = []
+    for attachment in visual_attachments:
+        if attachment.kind == "image":
+            content.append({"type": "image_url", "image_url": {"url": attachment.url}})
+        elif attachment.kind == "video":
+            content.append({"type": "video_url", "video_url": {"url": attachment.url}})
+    content.append({"type": "text", "text": _multimodal_user_text(request, memory_sources, transcripts)})
+    payload = {
+        "model": settings["model"],
+        "messages": [
+            {
+                "role": "system",
+                "content": "You are XiaoZhi, a careful personal AI companion with long-term memory.",
+            },
+            {"role": "user", "content": content},
+        ],
+        "temperature": 0.45,
+        "max_tokens": 1200,
+    }
+    try:
+        with httpx.Client(timeout=config.aliyun_timeout_seconds, trust_env=False) as client:
+            response = client.post(settings["endpoint"], headers=_llm_headers(settings), json=payload)
+            response.raise_for_status()
+            reply = _extract_llm_content(response.json())
+    except Exception as exc:  # noqa: BLE001
+        raise UpstreamUnavailable(f"Aliyun multimodal request failed: {exc}") from exc
+    if not reply.strip():
+        raise UpstreamUnavailable("Aliyun multimodal model returned an empty reply")
+    return _sanitize_assistant_reply(reply, request)
 
 
 def _sanitize_assistant_reply(reply: str, request: FriendChatRequest | None = None) -> str:
@@ -1732,7 +1981,100 @@ def _run_target_agent(
     return "", "paused"
 
 
+def _run_multimodal_friend_chat(config: GatewayConfig, request: FriendChatRequest, *, prefer_llm: bool = True) -> dict[str, Any]:
+    audio_attachments = _audio_attachments(request)
+    visual_attachments = _visual_attachments(request)
+    transcripts: list[dict[str, Any]] = []
+    for attachment in audio_attachments:
+        transcript = _transcribe_audio_attachment(config, attachment)
+        transcripts.append({"attachment": attachment, **transcript})
+
+    transcript_text = "\n".join(
+        f"{_attachment_label(item['attachment'])}: {item['text']}"
+        for item in transcripts
+        if item.get("text")
+    ).strip()
+    message_parts = [request.message.strip()]
+    if transcript_text:
+        message_parts.append(f"Audio transcript:\n{transcript_text}")
+    if request.attachments:
+        names = ", ".join(_attachment_label(attachment) for attachment in request.attachments)
+        message_parts.append(f"Attachments: {names}")
+    augmented_message = "\n\n".join(part for part in message_parts if part)
+    text_request = request.model_copy(update={"message": augmented_message or request.message, "attachments": []})
+
+    if not visual_attachments:
+        payload = _run_friend_chat(config, text_request, prefer_llm=prefer_llm)
+        payload["asr"] = {
+            "status": "configured",
+            "items": [
+                {
+                    "name": _attachment_label(item["attachment"]),
+                    "text": item["text"],
+                    "model": item["model"],
+                    "provider": item["provider"],
+                }
+                for item in transcripts
+            ],
+        }
+        return payload
+
+    turn = _prepare_friend_turn(config, text_request)
+    recall = turn["recall"]
+    context = turn["context"]
+    trace_id = turn["trace_id"]
+    agent_actions = turn["agent_actions"]
+    memory_sources = _source_items(recall)
+    nodes, memory_write_status = _ingest_chat_user_message(config, text_request, trace_id)
+    try:
+        reply = _generate_multimodal_reply(config, text_request, visual_attachments, memory_sources, transcripts)
+        payload = {
+            "reply": reply,
+            "session_id": request.session_id,
+            "trace_id": trace_id,
+            "memory_context": _memory_context_summary(recall),
+            "memory_candidates": nodes,
+            "memory_write_status": memory_write_status,
+            "context_strategy": _context_strategy(context),
+            "agent_actions": agent_actions,
+            "multimodal": _aliyun_health(config, "multimodal"),
+        }
+        if transcripts:
+            payload["asr"] = {
+                "status": "configured",
+                "items": [
+                    {
+                        "name": _attachment_label(item["attachment"]),
+                        "text": item["text"],
+                        "model": item["model"],
+                        "provider": item["provider"],
+                    }
+                    for item in transcripts
+                ],
+            }
+        _append_chat_session(config, text_request, reply, trace_id)
+        return payload
+    except UpstreamUnavailable:
+        reply = _local_friend_reply(text_request, memory_sources)
+        payload = {
+            "reply": reply,
+            "session_id": request.session_id,
+            "trace_id": trace_id,
+            "memory_context": _memory_context_summary(recall),
+            "memory_candidates": nodes,
+            "memory_write_status": memory_write_status,
+            "context_strategy": _context_strategy(context),
+            "agent_actions": agent_actions,
+            "multimodal": {"status": "unavailable"},
+        }
+        _append_chat_session(config, text_request, reply, trace_id)
+        return payload
+
+
 def _run_friend_chat(config: GatewayConfig, request: FriendChatRequest, *, prefer_llm: bool = True) -> dict[str, Any]:
+    if request.attachments:
+        return _run_multimodal_friend_chat(config, request, prefer_llm=prefer_llm)
+
     turn = _prepare_friend_turn(config, request)
     recall = turn["recall"]
     context = turn["context"]
@@ -1881,11 +2223,34 @@ def create_app(config: GatewayConfig | None = None) -> FastAPI:
             except UpstreamUnavailable as exc:
                 upstreams[name] = {"status": "unavailable", "error": str(exc)}
         upstreams["llm"] = _llm_health(config)
+        upstreams["multimodal"] = _aliyun_health(config, "multimodal")
+        upstreams["asr"] = _aliyun_health(config, "asr")
         return {"status": "ok", "upstreams": upstreams}
 
     @app.post("/v1/friend/chat")
     def friend_chat(request: FriendChatRequest):
         return _run_friend_chat(config, request)
+
+    @app.post("/v1/multimodal/chat")
+    def multimodal_chat(request: FriendChatRequest):
+        if not request.attachments:
+            raise HTTPException(status_code=400, detail={"code": "ATTACHMENT_REQUIRED"})
+        return _run_friend_chat(config, request)
+
+    @app.post("/v1/asr/transcribe")
+    def asr_transcribe(request: AsrTranscribeRequest):
+        audio_source = request.audio_data_url or request.audio_url
+        if not audio_source:
+            raise HTTPException(status_code=400, detail={"code": "AUDIO_REQUIRED"})
+        try:
+            return _transcribe_audio_source(
+                config,
+                audio_source,
+                language=request.language,
+                enable_itn=request.enable_itn,
+            )
+        except UpstreamUnavailable as exc:
+            raise HTTPException(status_code=503, detail={"code": "ASR_UNAVAILABLE", "message": str(exc)}) from exc
 
     @app.post("/v1/friend/chat/stream")
     async def friend_chat_stream(request: FriendChatRequest):
@@ -1901,6 +2266,15 @@ def create_app(config: GatewayConfig | None = None) -> FastAPI:
                 },
             )
             try:
+                if request.attachments:
+                    payload = _run_friend_chat(config, request)
+                    yield _sse("meta", {"status": "streaming", "context_strategy": payload.get("context_strategy", {})})
+                    async for chunk in _stream_text(payload.get("reply", "")):
+                        yield _sse("token", {"delta": chunk})
+                    done_payload = {key: value for key, value in payload.items() if key != "reply"}
+                    yield _sse("done", done_payload)
+                    return
+
                 if request.agent_target == "friend" and _llm_settings(config):
                     turn = _prepare_friend_turn(config, request)
                     recall = turn["recall"]

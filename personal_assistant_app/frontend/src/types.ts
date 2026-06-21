@@ -35,6 +35,27 @@ export interface FriendChatResponse {
     cache_hint?: string;
   };
   agent_actions?: Array<{ target: string; detail: string; route: PageKey | string; status: string }>;
+  llm?: ModelRouteStatus;
+  multimodal?: ModelRouteStatus;
+  asr?: {
+    status: string;
+    items: Array<{ name: string; text: string; model: string; provider: string }>;
+  };
+}
+
+export interface ModelRouteStatus {
+  status: string;
+  provider?: string;
+  base_url?: string;
+  model?: string;
+  capability?: string;
+}
+
+export interface ChatAttachment {
+  kind: "image" | "video" | "audio";
+  url: string;
+  name: string;
+  mime_type: string;
 }
 
 export interface WorkGenerateResponse {

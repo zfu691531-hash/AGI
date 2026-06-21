@@ -9,6 +9,9 @@ node_modules/
 dist/
 *.tsbuildinfo
 *.log
+.env
+.env.*
+!.env.example
 uvicorn.pid
 server.url
 .commerce_state/
