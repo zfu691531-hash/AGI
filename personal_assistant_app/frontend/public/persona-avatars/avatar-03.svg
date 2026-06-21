@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="齐刘海女性插画头像">
+<path d="M101 188C138 83 247 43 349 77c111 37 174 153 137 260-38 110-151 169-270 131C103 432 64 292 101 188Z" fill="#AFC2E4"/>
+<path d="M102 355c57-10 112 10 149 57M398 92c32 11 58 31 78 59" fill="none" stroke="#fff" stroke-width="17" stroke-linecap="round" opacity=".4"/>
+<ellipse cx="301" cy="526" rx="153" ry="30" fill="#173D49" opacity=".12"/>
+<g>
+  <path d="M151 553c11-109 66-169 149-169 85 0 138 61 149 169H151Z" fill="#506D9F"/>
+  <path d="M204 476h193" stroke="#8BA3CE" stroke-width="18" stroke-linecap="round"/>
+  <path d="M263 360h76v82h-76z" fill="#F1C3A7"/>
+  <circle cx="201" cy="275" r="31" fill="#F1C3A7"/>
+  <circle cx="401" cy="275" r="31" fill="#F1C3A7"/>
+  <path d="M197 219c0-91 43-143 104-143 65 0 108 52 108 145v65c0 81-44 131-108 131-63 0-104-50-104-131v-67Z" fill="#F7D6BB" stroke="#153D49" stroke-width="10"/>
+  <path d="M193 237c0-110 43-171 109-171 71 0 112 63 111 174-29-50-65-77-111-80-43-2-79 23-109 77Z" fill="#153D49"/>
+  <path d="M206 156c34-38 80-58 135-50 35 5 60 23 76 50-31-14-59-17-84-10l-10 55-28-51-31 53-13-49-45 2Z" fill="#153D49"/>
+  <path d="M218 167v66M256 149l2 74M299 145l2 76M340 147l-3 74M381 158l-7 72" stroke="#153D49" stroke-width="17" stroke-linecap="round"/>
+  <circle cx="255" cy="286" r="8" fill="#153D49"/><circle cx="349" cy="286" r="8" fill="#153D49"/>
+  <path d="M238 264c14-8 30-9 45-3M321 261c15-6 31-5 45 3" fill="none" stroke="#153D49" stroke-width="7" stroke-linecap="round"/>
+  <path d="M295 291c-6 24-4 40 8 49" fill="none" stroke="#CF9478" stroke-width="6" stroke-linecap="round"/>
+  <path d="M271 346c20 16 42 16 63 0" fill="none" stroke="#AF5E69" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="229" cy="330" r="14" fill="#F08C9A" opacity=".45"/><circle cx="375" cy="330" r="14" fill="#F08C9A" opacity=".45"/>
+  <path d="M255 393c22 14 68 14 92-1" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" opacity=".85"/>
+</g>
+<path d="M117 139l17-18M452 411l22 22" stroke="#153D49" stroke-width="8" stroke-linecap="round" opacity=".25"/>
+</svg>

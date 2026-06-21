@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="短卷发女性插画头像">
+<path d="M90 230C95 112 190 50 305 59c128 10 221 101 214 222-8 128-114 211-247 203C137 476 85 350 90 230Z" fill="#A8DDD6"/>
+<path d="M110 142c34-27 71-40 111-38M430 414c28-2 52 6 70 24" fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round" opacity=".42"/>
+<ellipse cx="299" cy="530" rx="154" ry="30" fill="#173D49" opacity=".12"/>
+<g>
+  <path d="M143 553c17-109 70-169 157-169 89 0 144 61 158 169H143Z" fill="#3C918A"/>
+  <path d="M266 361h70v82h-70z" fill="#EDBE9C"/>
+  <path d="M194 220c0-94 43-148 106-148 67 0 111 54 111 149v66c0 82-45 131-111 131-64 0-106-49-106-131v-67Z" fill="#F5CDAA" stroke="#153D49" stroke-width="10"/>
+  <g fill="#153D49">
+    <circle cx="202" cy="176" r="46"/><circle cx="239" cy="113" r="46"/><circle cx="300" cy="88" r="47"/><circle cx="361" cy="105" r="46"/><circle cx="403" cy="161" r="44"/><circle cx="183" cy="240" r="38"/><circle cx="421" cy="229" r="38"/>
+  </g>
+  <path d="M193 235c3-102 45-169 107-169 68 0 111 65 114 170-29-49-67-76-116-78-44-2-79 24-105 77Z" fill="#153D49"/>
+  <circle cx="252" cy="283" r="8" fill="#153D49"/><circle cx="350" cy="283" r="8" fill="#153D49"/>
+  <path d="M235 259c15-8 31-9 47-3M321 256c15-6 31-5 46 3" fill="none" stroke="#153D49" stroke-width="7" stroke-linecap="round"/>
+  <path d="M293 288c-5 22-3 38 9 48" fill="none" stroke="#C98D6E" stroke-width="6" stroke-linecap="round"/>
+  <path d="M269 346c21 16 43 16 65 0" fill="none" stroke="#AC5C64" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="228" cy="329" r="14" fill="#F08D96" opacity=".44"/><circle cx="376" cy="329" r="14" fill="#F08D96" opacity=".44"/>
+  <path d="M257 394c22 14 65 14 88 0" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" opacity=".85"/>
+</g>
+<circle cx="121" cy="391" r="20" fill="#fff" opacity=".35"/><circle cx="474" cy="133" r="29" fill="#fff" opacity=".3"/>
+</svg>

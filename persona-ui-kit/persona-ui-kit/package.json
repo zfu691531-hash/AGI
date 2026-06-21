@@ -1,0 +1,40 @@
+{
+  "name": "persona-profile-ui-kit",
+  "version": "0.1.0",
+  "description": "A zero-dependency, data-driven user persona Web Component with optional React wrapper.",
+  "type": "module",
+  "main": "./src/persona-ui.js",
+  "module": "./src/persona-ui.js",
+  "types": "./src/persona-ui.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/persona-ui.d.ts",
+      "import": "./src/persona-ui.js"
+    },
+    "./react": {
+      "types": "./src/react/PersonaBoard.tsx",
+      "import": "./src/react/PersonaBoard.tsx"
+    }
+  },
+  "files": [
+    "src",
+    "assets",
+    "README.md"
+  ],
+  "keywords": [
+    "persona",
+    "user-profile",
+    "web-component",
+    "design-system",
+    "react"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  }
+}

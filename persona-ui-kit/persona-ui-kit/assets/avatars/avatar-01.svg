@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="短发女性插画头像">
+<path d="M95 205C126 94 233 48 340 77c116 31 178 136 143 246-34 107-129 174-250 151C117 451 63 325 95 205Z" fill="#F7C3C8"/>
+<circle cx="456" cy="127" r="42" fill="#fff" opacity=".42"/><circle cx="120" cy="391" r="31" fill="#fff" opacity=".3"/>
+<ellipse cx="300" cy="525" rx="152" ry="30" fill="#173D49" opacity=".12"/>
+<g>
+  <path d="M158 553c16-113 66-173 143-173 84 0 133 60 146 173H158Z" fill="#E96F7E"/>
+  <path d="M220 554c5-73 33-121 81-139 49 18 79 66 84 139H220Z" fill="#F28A95" opacity=".7"/>
+  <path d="M262 361h76v87h-76z" fill="#F1C7A8"/>
+  <circle cx="208" cy="278" r="31" fill="#F1C7A8"/>
+  <circle cx="392" cy="278" r="31" fill="#F1C7A8"/>
+  <path d="M203 234c0-91 44-143 100-143 62 0 105 54 105 145v50c0 86-43 134-107 134-60 0-98-48-98-134v-52Z" fill="#F7D7BC" stroke="#153D49" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M199 245c-5-91 35-157 102-157 67 0 111 46 111 133 0 17-1 31-4 47-19-39-52-64-99-69-44-5-79 13-110 46Z" fill="#153D49"/>
+  <path d="M207 214c18-57 69-95 124-85 35 6 65 28 80 63-63-29-127-22-204 22Z" fill="#153D49"/>
+  <path d="M212 209c-10 19-14 43-13 72l-28-12c1-41 12-78 41-101v41Z" fill="#153D49"/>
+  <circle cx="262" cy="287" r="8" fill="#153D49"/><circle cx="343" cy="287" r="8" fill="#153D49"/>
+  <path d="M273 343c21 17 42 17 62 0" fill="none" stroke="#B45F68" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="234" cy="327" r="14" fill="#F19A9F" opacity=".45"/><circle cx="369" cy="327" r="14" fill="#F19A9F" opacity=".45"/>
+  <path d="M248 267c11-9 24-12 37-8M319 258c13-3 27 0 38 9" fill="none" stroke="#153D49" stroke-width="7" stroke-linecap="round"/>
+  <path d="M292 290c-7 25-7 41 5 51" fill="none" stroke="#D79D80" stroke-width="6" stroke-linecap="round"/>
+  <path d="M265 390c19 12 49 12 70 0" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" opacity=".85"/>
+</g>
+<path d="M142 152c14-18 36-28 59-28M425 401c24-5 47 1 64 18" fill="none" stroke="#153D49" stroke-width="8" stroke-linecap="round" opacity=".28"/>
+</svg>

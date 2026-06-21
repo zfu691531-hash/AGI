@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="戴眼镜男性插画头像">
+<path d="M82 216C99 101 197 51 309 60c126 10 217 101 207 220-11 126-113 213-245 204C137 475 63 347 82 216Z" fill="#C6B8D4"/>
+<path d="M100 149c37-34 77-49 120-44M438 391c27 1 49 10 67 28" fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round" opacity=".4"/>
+<ellipse cx="300" cy="529" rx="154" ry="30" fill="#173D49" opacity=".12"/>
+<g>
+  <path d="M143 553c17-109 70-168 158-168 90 0 144 61 158 168H143Z" fill="#715D83"/>
+  <path d="M265 360h73v83h-73z" fill="#E6B994"/>
+  <path d="M193 218c0-94 44-148 108-148 67 0 111 54 111 149v68c0 82-45 131-112 131-64 0-107-49-107-131v-69Z" fill="#F0C8A4" stroke="#153D49" stroke-width="10"/>
+  <path d="M188 240c-4-107 43-178 113-178 75 0 118 63 116 179-29-53-69-82-119-85-48-3-85 25-110 84Z" fill="#153D49"/>
+  <path d="M189 189c22-74 71-117 130-112 47 3 83 30 104 81-59-27-137-16-234 31Z" fill="#153D49"/>
+  <circle cx="249" cy="282" r="8" fill="#153D49"/><circle cx="352" cy="282" r="8" fill="#153D49"/>
+  <path d="M232 258c15-8 31-9 47-3M324 255c15-6 31-5 46 3" fill="none" stroke="#153D49" stroke-width="7" stroke-linecap="round"/>
+  <path d="M294 288c-5 22-3 38 9 48" fill="none" stroke="#C78C6E" stroke-width="6" stroke-linecap="round"/>
+  <path d="M267 347c22 14 45 14 68 0" fill="none" stroke="#A95D65" stroke-width="8" stroke-linecap="round"/>
+  <g fill="none" stroke="#153D49" stroke-width="10">
+    <rect x="211" y="251" width="77" height="58" rx="20"/><rect x="316" y="251" width="77" height="58" rx="20"/><path d="M288 274h28M211 269l-24-9M393 269l24-9"/>
+  </g>
+  <path d="M259 395c22 13 61 13 84 0" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" opacity=".85"/>
+</g>
+<circle cx="121" cy="392" r="21" fill="#fff" opacity=".35"/><circle cx="473" cy="136" r="28" fill="#fff" opacity=".32"/>
+</svg>

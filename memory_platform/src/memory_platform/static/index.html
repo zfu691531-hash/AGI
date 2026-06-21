@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Memory Platform</title>
+  <style>
+    :root {
+      --bg: #f7f4ee;
+      --ink: #1d2524;
+      --muted: #66716f;
+      --line: #d9ded8;
+      --panel: #fffdf8;
+      --panel-strong: #eff6f3;
+      --teal: #0f766e;
+      --teal-dark: #0b4f4a;
+      --amber: #b7791f;
+      --rose: #b4234a;
+      --blue: #2563eb;
+      --shadow: 0 18px 48px rgba(35, 47, 44, 0.12);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: Inter, "Segoe UI", "Microsoft YaHei", Arial, sans-serif;
+      letter-spacing: 0;
+    }
+
+    button, input, select, textarea {
+      font: inherit;
+    }
+
+    .app {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+      min-height: 100vh;
+    }
+
+    .main {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      min-width: 0;
+      border-right: 1px solid var(--line);
+      background: linear-gradient(180deg, #fffdf8 0%, #f7f4ee 100%);
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 18px 22px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .brand {
+      min-width: 0;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 22px;
+      line-height: 1.2;
+      font-weight: 760;
+    }
+
+    .brand p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    select, input {
+      height: 38px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #ffffff;
+      color: var(--ink);
+      padding: 0 12px;
+      min-width: 120px;
+    }
+
+    .segmented {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      height: 38px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #ffffff;
+    }
+
+    .segmented button {
+      width: 76px;
+      border: 0;
+      border-right: 1px solid var(--line);
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .segmented button:last-child {
+      border-right: 0;
+    }
+
+    .segmented button.active {
+      background: var(--teal);
+      color: white;
+      font-weight: 700;
+    }
+
+    .messages {
+      overflow: auto;
+      padding: 24px;
+    }
+
+    .message-list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-width: 960px;
+      margin: 0 auto;
+    }
+
+    .bubble {
+      max-width: min(760px, 88%);
+      padding: 14px 16px;
+      border-radius: 8px;
+      line-height: 1.65;
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.04);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .bubble.user {
+      align-self: flex-end;
+      background: var(--teal);
+      color: #ffffff;
+    }
+
+    .bubble.assistant {
+      align-self: flex-start;
+      background: #ffffff;
+      border: 1px solid var(--line);
+    }
+
+    .composer {
+      padding: 16px 22px 20px;
+      border-top: 1px solid var(--line);
+      background: rgba(255, 253, 248, 0.92);
+    }
+
+    .quick {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 10px;
+    }
+
+    .quick button {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: #ffffff;
+      color: var(--teal-dark);
+      padding: 7px 12px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .input-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 48px;
+      gap: 10px;
+      max-width: 960px;
+      margin: 0 auto;
+    }
+
+    textarea {
+      min-height: 54px;
+      max-height: 160px;
+      resize: vertical;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px 14px;
+      background: #ffffff;
+      color: var(--ink);
+      line-height: 1.5;
+      outline: none;
+    }
+
+    textarea:focus, select:focus, input:focus {
+      border-color: var(--teal);
+      box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
+    }
+
+    .send {
+      width: 48px;
+      height: 54px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--teal);
+      color: #ffffff;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+
+    .send:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
+    .send svg {
+      width: 22px;
+      height: 22px;
+      stroke: currentColor;
+      stroke-width: 2.3;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .side {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      min-width: 0;
+      background: #ffffff;
+    }
+
+    .side-head {
+      padding: 18px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .side-head h2 {
+      margin: 0;
+      font-size: 17px;
+    }
+
+    .status-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .metric {
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px;
+      background: var(--panel-strong);
+    }
+
+    .metric b {
+      display: block;
+      font-size: 17px;
+      line-height: 1.1;
+      color: var(--teal-dark);
+    }
+
+    .metric span {
+      display: block;
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .memory-scroll {
+      min-height: 0;
+      overflow: auto;
+      padding: 16px 18px 22px;
+    }
+
+    .section {
+      margin-bottom: 18px;
+    }
+
+    .section h3 {
+      margin: 0 0 10px;
+      font-size: 13px;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+
+    .memory-item, .atom-item {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 12px;
+      margin-bottom: 10px;
+      background: var(--panel);
+    }
+
+    .memory-item header, .atom-item header {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 28px;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 999px;
+      background: #e6f3ef;
+      color: var(--teal-dark);
+      font-size: 12px;
+      font-weight: 760;
+    }
+
+    .score {
+      color: var(--amber);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .memory-item p, .atom-item p {
+      margin: 0;
+      color: var(--ink);
+      font-size: 14px;
+      line-height: 1.55;
+      overflow-wrap: anywhere;
+    }
+
+    .context {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #10201d;
+      color: #e7fff8;
+      padding: 12px;
+      font-family: "Cascadia Mono", Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-height: 220px;
+      overflow: auto;
+    }
+
+    .empty {
+      border: 1px dashed var(--line);
+      border-radius: 8px;
+      padding: 16px;
+      color: var(--muted);
+      background: #fafafa;
+      font-size: 14px;
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 22px;
+      transform: translateX(-50%);
+      background: #1d2524;
+      color: #ffffff;
+      padding: 10px 14px;
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+      display: none;
+      max-width: min(560px, calc(100vw - 32px));
+      overflow-wrap: anywhere;
+    }
+
+    .toast.show {
+      display: block;
+    }
+
+    @media (max-width: 980px) {
+      .app {
+        grid-template-columns: 1fr;
+      }
+
+      .side {
+        min-height: 46vh;
+        border-top: 1px solid var(--line);
+      }
+
+      .topbar {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+
+      .controls {
+        justify-content: flex-start;
+      }
+    }
+
+    @media (max-width: 620px) {
+      .messages {
+        padding: 16px;
+      }
+
+      .topbar, .composer {
+        padding-left: 14px;
+        padding-right: 14px;
+      }
+
+      .controls {
+        width: 100%;
+      }
+
+      select {
+        flex: 1 1 130px;
+      }
+
+      .segmented {
+        width: 100%;
+      }
+
+      .segmented button {
+        width: auto;
+      }
+
+      .bubble {
+        max-width: 96%;
+      }
+
+      .status-strip {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <section class="main">
+      <header class="topbar">
+        <div class="brand">
+          <h1>个人 AI 记忆窗口</h1>
+          <p id="sessionLabel">session</p>
+        </div>
+        <div class="controls">
+          <select id="scene">
+            <option value="education">教育</option>
+            <option value="generic_assistant">个人助手</option>
+            <option value="elder_care">老年照护</option>
+          </select>
+          <select id="risk">
+            <option value="normal">normal</option>
+            <option value="p2">p2</option>
+            <option value="p1">p1</option>
+            <option value="p0">p0</option>
+          </select>
+          <div class="segmented" aria-label="memory mode">
+            <button class="active" data-mode="auto">auto</button>
+            <button data-mode="light">light</button>
+            <button data-mode="deep">deep</button>
+          </div>
+        </div>
+      </header>
+
+      <section class="messages" id="messages">
+        <div class="message-list" id="messageList">
+          <div class="bubble assistant">可以开始聊了。我会把新消息写入记忆，再用召回结果组织回答。</div>
+        </div>
+      </section>
+
+      <footer class="composer">
+        <div class="quick">
+          <button data-text="我总是做错二次函数最值题，觉得自己不适合学数学。">二次函数</button>
+          <button data-text="以后提醒我先复盘错题，再做同型题。">复盘提醒</button>
+          <button data-text="我喜欢你回答时先给结论，再给步骤。">回答偏好</button>
+          <button data-text="奶奶对青霉素过敏，紧急联系人是妈妈。">照护安全</button>
+        </div>
+        <div class="input-row">
+          <textarea id="message" placeholder="输入消息"></textarea>
+          <button class="send" id="send" aria-label="send">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M22 2 11 13"></path>
+              <path d="m22 2-7 20-4-9-9-4 20-7Z"></path>
+            </svg>
+          </button>
+        </div>
+      </footer>
+    </section>
+
+    <aside class="side">
+      <header class="side-head">
+        <h2>记忆状态</h2>
+        <div class="status-strip">
+          <div class="metric"><b id="modeMetric">-</b><span>mode</span></div>
+          <div class="metric"><b id="itemMetric">0</b><span>items</span></div>
+          <div class="metric"><b id="tokenMetric">0</b><span>tokens</span></div>
+        </div>
+      </header>
+      <section class="memory-scroll">
+        <div class="section">
+          <h3>Recall</h3>
+          <div id="recallList" class="empty">暂无召回</div>
+        </div>
+        <div class="section">
+          <h3>Atoms</h3>
+          <div id="atomList" class="empty">暂无抽取</div>
+        </div>
+        <div class="section">
+          <h3>Context</h3>
+          <div id="contextText" class="context">-</div>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const state = {
+      tenant_id: "personal",
+      user_id: "me",
+      session_id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+      mode: "auto"
+    };
+
+    const $ = (id) => document.getElementById(id);
+    $("sessionLabel").textContent = state.session_id;
+
+    document.querySelectorAll("[data-mode]").forEach((button) => {
+      button.addEventListener("click", () => {
+        document.querySelectorAll("[data-mode]").forEach((item) => item.classList.remove("active"));
+        button.classList.add("active");
+        state.mode = button.dataset.mode;
+      });
+    });
+
+    document.querySelectorAll("[data-text]").forEach((button) => {
+      button.addEventListener("click", () => {
+        $("message").value = button.dataset.text;
+        $("message").focus();
+      });
+    });
+
+    $("send").addEventListener("click", sendMessage);
+    $("message").addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        sendMessage();
+      }
+    });
+
+    function appendMessage(role, content) {
+      const node = document.createElement("div");
+      node.className = `bubble ${role}`;
+      node.textContent = content;
+      $("messageList").appendChild(node);
+      $("messages").scrollTop = $("messages").scrollHeight;
+    }
+
+    function showToast(message) {
+      const toast = $("toast");
+      toast.textContent = message;
+      toast.classList.add("show");
+      setTimeout(() => toast.classList.remove("show"), 2400);
+    }
+
+    async function sendMessage() {
+      const text = $("message").value.trim();
+      if (!text) return;
+      $("message").value = "";
+      appendMessage("user", text);
+      $("send").disabled = true;
+      try {
+        const response = await fetch("/v1/chat", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            tenant_id: state.tenant_id,
+            user_id: state.user_id,
+            scene: $("scene").value,
+            session_id: state.session_id,
+            message: text,
+            context: {risk_level: $("risk").value},
+            policy: {mode: state.mode, token_budget: 1800, min_confidence: 0.2}
+          })
+        });
+        if (!response.ok) {
+          throw new Error(await response.text());
+        }
+        const data = await response.json();
+        appendMessage("assistant", data.reply);
+        renderMemory(data);
+      } catch (error) {
+        showToast(error.message || String(error));
+      } finally {
+        $("send").disabled = false;
+        $("message").focus();
+      }
+    }
+
+    function renderMemory(data) {
+      const recall = data.memory_context || {items: [], usage: {}, mode: "-"};
+      $("modeMetric").textContent = recall.mode || "-";
+      $("itemMetric").textContent = String((recall.items || []).length);
+      $("tokenMetric").textContent = String((recall.usage && recall.usage.estimated_tokens) || 0);
+      $("contextText").textContent = recall.context_text || "-";
+
+      const recallList = $("recallList");
+      recallList.className = "";
+      recallList.innerHTML = "";
+      if (!recall.items || recall.items.length === 0) {
+        recallList.className = "empty";
+        recallList.textContent = "暂无召回";
+      } else {
+        recall.items.forEach((item) => {
+          const node = document.createElement("article");
+          node.className = "memory-item";
+          node.innerHTML = `
+            <header>
+              <span class="badge">${escapeHtml(item.layer)}</span>
+              <span class="score">${Number(item.confidence).toFixed(2)} / ${Number(item.score).toFixed(2)}</span>
+            </header>
+            <p>${escapeHtml(item.content)}</p>
+          `;
+          recallList.appendChild(node);
+        });
+      }
+
+      const atoms = (data.extraction && data.extraction.atoms) || [];
+      const atomList = $("atomList");
+      atomList.className = "";
+      atomList.innerHTML = "";
+      if (atoms.length === 0) {
+        atomList.className = "empty";
+        atomList.textContent = "暂无抽取";
+      } else {
+        atoms.forEach((atom) => {
+          const node = document.createElement("article");
+          node.className = "atom-item";
+          const modalities = (atom.modalities || []).join(", ");
+          node.innerHTML = `
+            <header>
+              <span class="badge">${escapeHtml(atom.suggested_layer || "-")}</span>
+              <span class="score">${Number(atom.confidence).toFixed(2)}</span>
+            </header>
+            <p>${escapeHtml(atom.content)}</p>
+            <p style="margin-top:8px;color:var(--muted);font-size:12px">${escapeHtml(modalities)}</p>
+          `;
+          atomList.appendChild(node);
+        });
+      }
+    }
+
+    function escapeHtml(value) {
+      return String(value)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+    }
+  </script>
+</body>
+</html>

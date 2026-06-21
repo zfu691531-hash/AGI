@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>用户画像组件 Demo</title>
+  <style>
+    html,body{margin:0;background:#ecd6d8;color:#153740}
+    body{padding:28px;font-family:Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+    .note{max-width:1440px;margin:0 auto 16px;font-size:12px;color:#6f6266;display:flex;justify-content:space-between;gap:20px}
+    code{background:rgba(255,255,255,.62);padding:3px 7px;border-radius:7px}
+    @media(max-width:680px){body{padding:0}.note{display:none}}
+  </style>
+</head>
+<body>
+  <div class="note"><span>零依赖 Web Component：<code>&lt;persona-board&gt;</code></span><span>点击卡片、搜索、筛选、切换视图或打印</span></div>
+  <persona-board title="用户画像库" subtitle="以研究洞察为核心的可交互 Persona 组件，适用于产品、运营、品牌与研究团队。"></persona-board>
+  <script type="module">
+    import "../src/persona-ui.js";
+    import { personas } from "./sample-data.js";
+    const board = document.querySelector("persona-board");
+    board.data = personas;
+    board.addEventListener("persona-select", (event) => {
+      console.log("selected persona:", event.detail);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="卷发胡须男性插画头像">
+<path d="M104 163C164 62 285 39 384 91c101 53 149 177 93 277-59 106-192 150-299 92C73 403 45 263 104 163Z" fill="#F6D777"/>
+<circle cx="450" cy="122" r="44" fill="#fff" opacity=".4"/><circle cx="107" cy="363" r="32" fill="#fff" opacity=".28"/>
+<ellipse cx="299" cy="528" rx="154" ry="30" fill="#173D49" opacity=".12"/>
+<g>
+  <path d="M143 553c16-108 69-167 157-167 89 0 144 61 158 167H143Z" fill="#E4B63B"/>
+  <path d="M168 473c48 11 91 11 130-2 44 15 88 16 133 2M162 526c50 11 96 10 136-3 45 15 90 16 136 3" fill="none" stroke="#FFF0B3" stroke-width="18" stroke-linecap="round"/>
+  <path d="M264 361h74v83h-74z" fill="#E8B58F"/>
+  <path d="M190 237c0-94 44-148 110-148 67 0 112 54 112 149v50c0 83-45 132-112 132-65 0-110-49-110-132v-51Z" fill="#F2C69F" stroke="#153D49" stroke-width="10"/>
+  <path d="M181 240c-5-102 38-169 116-177 76-8 124 55 121 171-21-48-56-76-104-84-52-9-96 22-133 90Z" fill="#153D49"/>
+  <g fill="#153D49">
+    <circle cx="192" cy="160" r="38"/><circle cx="225" cy="104" r="42"/><circle cx="282" cy="83" r="44"/><circle cx="341" cy="87" r="43"/><circle cx="391" cy="122" r="41"/><circle cx="419" cy="177" r="36"/><circle cx="170" cy="217" r="33"/>
+  </g>
+  <circle cx="251" cy="280" r="8" fill="#153D49"/><circle cx="351" cy="280" r="8" fill="#153D49"/>
+  <path d="M234 257c15-8 31-9 47-3M322 254c15-6 31-5 46 3" fill="none" stroke="#153D49" stroke-width="7" stroke-linecap="round"/>
+  <path d="M294 286c-5 22-3 38 8 48" fill="none" stroke="#C98C69" stroke-width="6" stroke-linecap="round"/>
+  <path d="M220 320c15 69 43 101 81 101 40 0 68-33 83-102-22 16-49 24-82 24-34 0-61-8-82-23Z" fill="#153D49"/>
+  <path d="M258 351c28 18 58 18 88 0" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/>
+  <path d="M204 292c-29-5-49-22-59-50M397 293c30-5 50-23 60-52" fill="none" stroke="#153D49" stroke-width="17" stroke-linecap="round"/>
+</g>
+<path d="M110 115l23 10M465 393l24-13" stroke="#153D49" stroke-width="8" stroke-linecap="round" opacity=".24"/>
+</svg>

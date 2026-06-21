@@ -1,0 +1,110 @@
+name: memory-platform-multistore
+
+services:
+  memory-minio:
+    image: minio/minio:RELEASE.2023-03-20T20-16-18Z
+    container_name: memory-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: admin123456
+      MINIO_ACCESS_KEY: admin
+      MINIO_SECRET_KEY: admin123456
+    ports:
+      - "${MEMORY_MINIO_API_PORT:-9000}:9000"
+      - "${MEMORY_MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - memory-minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  memory-neo4j:
+    image: neo4j:5-community
+    container_name: memory-neo4j
+    environment:
+      NEO4J_AUTH: neo4j/password123
+      NEO4J_dbms_security_auth__enabled: "true"
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 1G
+    ports:
+      - "${MEMORY_NEO4J_HTTP_PORT:-7474}:7474"
+      - "${MEMORY_NEO4J_BOLT_PORT:-7687}:7687"
+    volumes:
+      - memory-neo4j-data:/data
+      - memory-neo4j-logs:/logs
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 24
+
+  milvus-etcd:
+    image: quay.io/coreos/etcd:v3.5.5
+    container_name: milvus-etcd
+    command: >
+      etcd
+      --advertise-client-urls=http://127.0.0.1:2379
+      --listen-client-urls=http://0.0.0.0:2379
+      --data-dir=/etcd
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "4294967296"
+      ETCD_SNAPSHOT_COUNT: "50000"
+    volumes:
+      - milvus-etcd-data:/etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  milvus-minio:
+    image: minio/minio:RELEASE.2023-03-20T20-16-18Z
+    container_name: milvus-minio
+    command: server /minio_data
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+    volumes:
+      - milvus-minio-data:/minio_data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  milvus-standalone:
+    image: milvusdb/milvus:v2.4.15
+    container_name: milvus-standalone
+    command: ["milvus", "run", "standalone"]
+    environment:
+      ETCD_ENDPOINTS: milvus-etcd:2379
+      MINIO_ADDRESS: milvus-minio:9000
+    ports:
+      - "${MEMORY_MILVUS_PORT:-19530}:19530"
+    volumes:
+      - milvus-standalone-data:/var/lib/milvus
+    depends_on:
+      milvus-etcd:
+        condition: service_healthy
+      milvus-minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 24
+
+volumes:
+  memory-minio-data:
+  memory-neo4j-data:
+  memory-neo4j-logs:
+  milvus-etcd-data:
+  milvus-minio-data:
+  milvus-standalone-data:

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="戴耳机男性插画头像">
+<path d="M91 229C98 111 194 51 308 59c127 9 219 100 212 220-8 128-114 213-247 205C138 476 84 350 91 229Z" fill="#8DA3C9"/>
+<path d="M105 151c36-31 75-46 117-45M440 405c28-1 52 7 71 24" fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round" opacity=".38"/>
+<ellipse cx="300" cy="530" rx="154" ry="30" fill="#173D49" opacity=".12"/>
+<g>
+  <path d="M142 553c17-109 70-169 158-169 90 0 145 61 159 169H142Z" fill="#314D78"/>
+  <path d="M170 489h259" stroke="#6F87B2" stroke-width="19" stroke-linecap="round"/>
+  <path d="M265 360h72v84h-72z" fill="#E7B793"/>
+  <path d="M193 219c0-94 44-148 108-148 67 0 111 54 111 149v67c0 82-45 131-112 131-64 0-107-49-107-131v-68Z" fill="#F0C7A2" stroke="#153D49" stroke-width="10"/>
+  <path d="M188 238c-4-107 43-177 113-177 75 0 118 63 116 179-29-52-69-81-119-84-48-3-85 25-110 82Z" fill="#153D49"/>
+  <path d="M190 191c23-75 72-119 132-113 46 4 81 30 102 78-62-25-140-13-234 35Z" fill="#153D49"/>
+  <circle cx="249" cy="283" r="8" fill="#153D49"/><circle cx="352" cy="283" r="8" fill="#153D49"/>
+  <path d="M232 259c15-8 31-9 47-3M324 256c15-6 31-5 46 3" fill="none" stroke="#153D49" stroke-width="7" stroke-linecap="round"/>
+  <path d="M294 289c-5 22-3 38 9 48" fill="none" stroke="#C78C6E" stroke-width="6" stroke-linecap="round"/>
+  <path d="M268 347c22 14 45 14 68 0" fill="none" stroke="#A95D65" stroke-width="8" stroke-linecap="round"/>
+  <path d="M258 394c22 13 62 13 85 0" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" opacity=".85"/>
+  <path d="M167 271v-28c0-74 60-134 134-134s134 60 134 134v28" fill="none" stroke="#153D49" stroke-width="18" stroke-linecap="round"/>
+  <rect x="151" y="244" width="48" height="94" rx="22" fill="#153D49"/><rect x="403" y="244" width="48" height="94" rx="22" fill="#153D49"/>
+  <path d="M432 326c2 42-19 62-63 62" fill="none" stroke="#153D49" stroke-width="12" stroke-linecap="round"/><circle cx="359" cy="388" r="12" fill="#153D49"/>
+</g>
+<circle cx="120" cy="390" r="20" fill="#fff" opacity=".34"/><circle cx="475" cy="135" r="30" fill="#fff" opacity=".29"/>
+</svg>

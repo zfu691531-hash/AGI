@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="长发胡须男性插画头像">
+<path d="M82 256C70 145 150 71 260 65c136-7 246 78 258 196 11 113-70 214-211 225C161 498 95 384 82 256Z" fill="#B9E2D8"/>
+<path d="M95 169c42-41 83-58 126-51M431 105c27 19 46 43 57 74" fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round" opacity=".45"/>
+<ellipse cx="300" cy="529" rx="156" ry="29" fill="#173D49" opacity=".12"/>
+<g>
+  <path d="M139 553c20-108 71-166 158-166 90 0 146 61 164 166H139Z" fill="#2F7D75"/>
+  <path d="M166 491c49 14 93 14 133-2 43 18 88 19 136 1" fill="none" stroke="#A9D9CF" stroke-width="19" stroke-linecap="round"/>
+  <path d="M178 533c43 10 83 10 121-2 41 13 83 13 126 0" fill="none" stroke="#A9D9CF" stroke-width="19" stroke-linecap="round"/>
+  <path d="M266 360h70v80h-70z" fill="#E8BD99"/>
+  <circle cx="202" cy="270" r="29" fill="#E8BD99"/>
+  <circle cx="398" cy="270" r="29" fill="#E8BD99"/>
+  <path d="M195 217c0-94 43-146 106-146 66 0 110 54 110 148v67c0 81-45 129-111 129-63 0-105-48-105-129v-69Z" fill="#F3CDAA" stroke="#153D49" stroke-width="10"/>
+  <path d="M190 238c-4-102 43-172 111-172 78 0 119 62 113 179-26-57-71-87-130-87-43 0-74 27-94 80Z" fill="#153D49"/>
+  <path d="M176 206c13-88 63-147 125-147 52 0 100 37 117 102-39-38-84-57-134-54-44 3-80 36-108 99Z" fill="#153D49"/>
+  <circle cx="255" cy="273" r="8" fill="#153D49"/><circle cx="347" cy="273" r="8" fill="#153D49"/>
+  <path d="M241 250c14-8 29-9 44-3M318 247c15-6 30-5 44 3" fill="none" stroke="#153D49" stroke-width="7" stroke-linecap="round"/>
+  <path d="M294 280c-5 22-4 39 7 49" fill="none" stroke="#C98E70" stroke-width="6" stroke-linecap="round"/>
+  <path d="M225 314c15 71 42 102 77 102 38 0 65-33 78-103-20 18-47 26-80 25-32 0-57-8-75-24Z" fill="#153D49"/>
+  <path d="M258 347c29 18 58 18 87 0" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/>
+  <path d="M224 322c-23-13-38-31-45-56M381 322c24-13 40-32 47-58" fill="none" stroke="#153D49" stroke-width="19" stroke-linecap="round"/>
+</g>
+<circle cx="119" cy="393" r="18" fill="#fff" opacity=".42"/><circle cx="486" cy="343" r="27" fill="#fff" opacity=".32"/>
+</svg>
