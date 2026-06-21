@@ -86,14 +86,12 @@ export async function streamChatWithFriend(payload: FriendChatPayload, handlers:
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!response.ok || !response.body) {
-    return parseResponse<FriendChatResponse>(
-      await fetch(`${API_BASE}/v1/friend/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      }),
-    );
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(text || `HTTP ${response.status}`);
+  }
+  if (!response.body) {
+    throw new Error("stream response has no readable body");
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();

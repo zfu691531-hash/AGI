@@ -11,9 +11,13 @@ import {
   BriefcaseBusiness,
   Camera,
   Check,
+  ChevronDown,
+  ChevronRight,
   Clock,
+  Cloud,
   Copy,
   Dumbbell,
+  Expand,
   FileText,
   Footprints,
   FolderOpen,
@@ -25,6 +29,7 @@ import {
   ImagePlus,
   Keyboard,
   LampDesk,
+  Languages,
   LayoutDashboard,
   Loader2,
   Lock,
@@ -33,13 +38,16 @@ import {
   Mic,
   Monitor,
   Mouse,
+  Music,
   Network,
   PackageCheck,
+  PanelLeft,
   Paperclip,
   Palette,
   Pencil,
   Plus,
   RefreshCcw,
+  Share2,
   ScanSearch,
   Search,
   Send,
@@ -49,12 +57,16 @@ import {
   Sparkles,
   Smartphone,
   Sofa,
+  Table2,
   Target,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   Tv,
   UploadCloud,
   UserRound,
   UsersRound,
+  Volume2,
   X,
 } from "lucide-react";
 import {
@@ -1411,7 +1423,7 @@ function AgentCommandDock({ activePage, profile }: { activePage: PageKey; profil
       { id: assistantId, role: "ai", content: "", time: nowTime(), streaming: true },
     ]);
     try {
-      const fallback = await streamChatWithFriend(
+      await streamChatWithFriend(
         {
           message: trimmed,
           session_id: sessionIdRef.current,
@@ -1445,15 +1457,8 @@ function AgentCommandDock({ activePage, profile }: { activePage: PageKey; profil
           },
         },
       );
-      if (fallback?.reply) {
-        setMessages((items) =>
-          items.map((message) =>
-            message.id === assistantId ? { ...message, content: fallback.reply, streaming: false, time: nowTime() } : message,
-          ),
-        );
-        setStatus(fallback.memory_write_status === "succeeded" ? "已沉淀为记忆候选" : `${context.status} · 已回应`);
-      }
-    } catch {
+    } catch (error) {
+      const gatewayError = error instanceof Error ? error.message : "未知错误";
       setMessages((items) =>
         items.map((message) =>
           message.id === assistantId
@@ -1461,12 +1466,12 @@ function AgentCommandDock({ activePage, profile }: { activePage: PageKey; profil
                 ...message,
                 streaming: false,
                 time: nowTime(),
-                content: `${context.agentName}已接到这条命令：${trimmed}\n\n当前网关暂时不可用，我先按本地思路给你一个执行框架：先确认目标和约束，再把下一步拆成可点击、可复制、可追踪的动作。`,
+                content: `个人网关当前不可用，命令未发送成功。\n\n错误：${gatewayError}\n\n请确认后端服务已启动，并能访问 http://127.0.0.1:8022/health。`,
               }
             : message,
         ),
       );
-      setStatus("本地模式 · 待网关恢复");
+      setStatus("网关未连接");
     } finally {
       setIsSending(false);
     }
@@ -1559,8 +1564,9 @@ function AgentCommandDock({ activePage, profile }: { activePage: PageKey; profil
   );
 }
 
-function cleanDockMessage(content: string) {
+function cleanAssistantMessageContent(content: string) {
   const hiddenLinePatterns = [
+    /我记得一些相关背景/,
     /用户命令[:：]/,
     /系统提示[:：]/,
     /页面背景仅供理解/,
@@ -1569,6 +1575,7 @@ function cleanDockMessage(content: string) {
   ];
   const cleaned = content
     .replace(/\[当前页面：[^\\\]]+\]\s*/g, "")
+    .replace(/^我记得一些相关背景[:：].*(?:\n|$)/gm, "")
     .replace(/页面背景仅供理解：[^。！？\n]*(?:[。！？]\s*)?/g, "")
     .replace(/(?:我记得一些相关背景[:：][\s\S]*?)?用户命令[:：]\s*[^。！？\n]*(?:[。！？]\s*)?/g, "")
     .replace(/我记得一些相关背景[:：]\s*(?:暂无强相关长期记忆。?)?/g, "")
@@ -1580,6 +1587,11 @@ function cleanDockMessage(content: string) {
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+  return cleaned;
+}
+
+function cleanDockMessage(content: string) {
+  const cleaned = cleanAssistantMessageContent(content);
   return cleaned || "我已经收到，会直接给你可执行的下一步。";
 }
 
@@ -1606,6 +1618,9 @@ function FriendPage({
   const [streamMeta, setStreamMeta] = useState("长期记忆已就绪");
   const [attachmentName, setAttachmentName] = useState("");
   const [attachmentPayload, setAttachmentPayload] = useState<ChatAttachment | null>(null);
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
+  const [sidebarMoreOpen, setSidebarMoreOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [voiceMode, setVoiceMode] = useState(false);
   const [voiceCaptureState, setVoiceCaptureState] = useState<VoiceCaptureState>("idle");
   const [voiceLevel, setVoiceLevel] = useState(0);
@@ -1623,28 +1638,16 @@ function FriendPage({
   const isSendingRef = useRef(false);
   const voiceCaptureStateRef = useRef<VoiceCaptureState>("idle");
   const [conversations, setConversations] = useState<ConversationThread[]>([
-    { id: initialSessionIdRef.current, title: "个人 AI 产品讨论", summary: "第二大脑、跨场景记忆与个人成长", updatedAt: "19:45", messages: [] },
-    { id: `session_${crypto.randomUUID()}`, title: "今日工作安排", summary: "把复杂任务拆成可执行卡片", updatedAt: "17:20", messages: [] },
-    { id: `session_${crypto.randomUUID()}`, title: "电商助手调度", summary: "通勤装备、预算和售后偏好", updatedAt: "昨天", messages: [] },
+    { id: initialSessionIdRef.current, title: "代码异常问题分析与解决", summary: "离职证明邮件润色与附件命名", updatedAt: "19:45", messages: [] },
+    { id: `session_${crypto.randomUUID()}`, title: "AI应用开发面试应答准备", summary: "项目经历、技术栈与回答结构", updatedAt: "17:20", messages: [] },
+    { id: `session_${crypto.randomUUID()}`, title: "在CC Switch配置DeepSeek API", summary: "模型配置、密钥与联调检查", updatedAt: "昨天", messages: [] },
   ]);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
-      id: "m1",
+      id: "doubao_seed_reply",
       role: "ai",
-      content: "晚上好，林屿。你上次说想把“个人助手”做成真正理解人的产品。今天工作怎么样，有没有出现新的想法？",
+      content: "李迪梅老师您好：\n\n打扰了，附件为我的离职证明文件，请您查阅。\n后续若有其他材料需要补充，我会第一时间配合提供。\n\n郑富\n\n额外优化建议\n\n1. 邮件主题：建议改成【补充材料】郑富 - 离职证明，方便 HR 快速归档和识别。\n2. 附件命名：可以把文件重命名为 郑富_离职证明.pdf，更清晰规范。\n\n需要我帮你把邮件主题和正文一起改成完整可直接发送的版本吗？",
       time: "19:42",
-    },
-    {
-      id: "m2",
-      role: "user",
-      content: "有。我越来越确定它不只是聊天工具，而是能陪用户成长、工作、学习和生活的第二大脑。",
-      time: "19:44",
-    },
-    {
-      id: "m3",
-      role: "ai",
-      content: "这和你过去的判断很一致：产品真正的壁垒，是跨场景记忆形成的连续人格。我会把这个新想法沉淀成候选记忆，你可以稍后在个人中心确认。",
-      time: "19:45",
     },
   ]);
   const [memoryCandidates, setMemoryCandidates] = useState<Array<{ node_id: string; title?: string; content?: string }>>([]);
@@ -2029,7 +2032,7 @@ function FriendPage({
     ]);
     syncConversation(outbound);
     try {
-      const fallback = await streamChatWithFriend(
+      await streamChatWithFriend(
         {
           message: outbound,
           session_id: sessionId,
@@ -2073,26 +2076,23 @@ function FriendPage({
           },
         },
       );
-      if (fallback?.reply) {
-        replyForSpeech = fallback.reply;
-        storeConversationMessages((items) =>
-          items.map((message) =>
-            message.id === assistantId ? { ...message, content: fallback.reply, streaming: false, time: nowTime() } : message,
-          ),
-        );
-        setMemoryCandidates(fallback.memory_candidates);
-      }
       if (options.speakReply && replyForSpeech.trim()) {
         speakAssistantReply(replyForSpeech, Boolean(options.continueVoice));
       } else if (options.continueVoice && continuousVoiceRef.current) {
         window.setTimeout(() => void startVoiceRecording("continuous"), 450);
       }
     } catch (error) {
+      const gatewayError = error instanceof Error ? error.message : "未知错误";
       storeConversationMessages((items) => [
         ...items.filter((message) => message.id !== assistantId),
-        { id: crypto.randomUUID(), role: "ai", content: `我这边暂时连不上个人网关，但你的这句话我先接住：${outbound}`, time: nowTime() },
+        {
+          id: crypto.randomUUID(),
+          role: "ai",
+          content: `个人网关当前不可用，消息没有发送成功。\n\n错误：${gatewayError}\n\n请确认后端服务已启动，并能访问 http://127.0.0.1:8022/health。前端会通过 /v1/friend/chat/stream 接收真实流式输出。`,
+          time: nowTime(),
+        },
       ]);
-      setStatus("本地模式");
+      setStatus("网关未连接");
       if (options.continueVoice) stopVoiceConversation();
     } finally {
       setAttachmentName("");
@@ -2113,46 +2113,9 @@ function FriendPage({
     setStatus(`${next?.label ?? "朋友"}模式 · ${responseMode === "deep_think" ? "深度思考" : responseMode === "web_search" ? "联网搜索" : "快速响应"}`);
   }
 
-  const appClassName = cx(
-    "ai-chat-redesign-shell",
-    dark && "theme-dark",
-    sidebarCollapsed && "sidebar-collapsed",
-    projectPanelOpen ? "project-open" : "project-closed",
-  );
+  const appClassName = cx("ai-chat-redesign-shell", sidebarCollapsed && "sidebar-collapsed");
   const activeThread = conversations.find((item) => item.id === sessionId) ?? conversations[0];
-  const activeResponseMode = responseModes.find((item) => item.key === responseMode) ?? responseModes[0];
-  const ActiveResponseIcon = activeResponseMode.icon;
   const memoryCount = profile.stats.memory_count.toLocaleString("zh-CN");
-  const quickPrompts = [
-    {
-      title: "整理个人记忆",
-      description: "把零散想法沉淀为长期上下文",
-      icon: Brain,
-      tone: "green",
-      prompt: "把我最近关于个人 AI 的想法整理成长期记忆条目。",
-    },
-    {
-      title: "生成产品方案",
-      description: "界面、结构与落地路径",
-      icon: Sparkles,
-      tone: "blue",
-      prompt: "请基于当前项目，给我一版个人 AI 对话页的产品方案。",
-    },
-    {
-      title: "拆成工作任务",
-      description: "转成可执行卡片",
-      icon: BriefcaseBusiness,
-      tone: "amber",
-      prompt: "把这个想法拆成今天可以推进的工作任务。",
-    },
-    {
-      title: "复盘今日状态",
-      description: "结合计划与长期记忆",
-      icon: Clock,
-      tone: "pink",
-      prompt: "复盘今天的状态，并帮我安排晚上最重要的一件事。",
-    },
-  ];
   const voiceStateLabel =
     voiceCaptureState === "recording"
       ? "正在听"
@@ -2164,339 +2127,453 @@ function FriendPage({
             ? "待命"
             : "空闲";
   const canSend = Boolean(input.trim() || attachmentPayload);
+  const conversationTitle = activeThread?.title || "代码异常问题分析与解决";
+  const followUpPrompts = [
+    "润色后的邮件正文读起来有点生硬，有更自然的版本吗？",
+    "有没有更正式的邮件正文润色版本？",
+    "可以再提供一些不同风格的邮件正文润色示例吗？",
+  ];
+  const historyItems = [
+    { id: "main-dialog", title: "主对话", time: "置顶", action: () => openConversation(sessionId) },
+    ...conversations,
+    { id: "interview-ready", title: "面试准备就绪", summary: "自我介绍与项目追问", updatedAt: "周五", messages: [] },
+    { id: "plan-compare", title: "方案对比与选择", summary: "产品路线与优先级", updatedAt: "周四", messages: [] },
+    { id: "office-location", title: "极米相关公司人数及办公地点", summary: "公司信息整理", updatedAt: "周三", messages: [] },
+  ];
+  const sidebarItems = [
+    { label: "新对话", icon: Pencil, action: startConversation },
+    { label: "学习", icon: GraduationCap, action: () => onNavigate("learning") },
+    { label: "工作", icon: BriefcaseBusiness, action: () => onNavigate("work") },
+    { label: "购物", icon: ShoppingCart, action: () => onNavigate("commerce") },
+  ];
+  const sidebarMoreItems = [
+    { label: "AI 创作", icon: Palette, action: () => setInput("帮我创作一段适合发布的内容：") },
+    { label: "云盘", icon: FolderOpen, action: () => onNavigate("profile") },
+    { label: "我的", icon: UserRound, action: () => onNavigate("profile") },
+  ];
+  const moreActions = [
+    { label: "翻译", icon: Languages, action: () => setInput("请把以下内容翻译成自然、准确的中文/英文：") },
+    { label: "深入研究", icon: ScanSearch, action: () => {
+      setResponseMode("deep_think");
+      setAgentTarget("learning");
+      setInput("请围绕这个问题做深入研究，并给出结构化结论：");
+    } },
+    { label: "AI 播客", icon: RadioIcon, action: () => {
+      setVoiceMode(true);
+      setInput("请把这段内容改成一段适合播客口播的稿子：");
+    } },
+    { label: "录音转写", icon: Mic, action: toggleQuickVoiceRecording },
+    { label: "音乐生成", icon: Music, action: () => setInput("请帮我生成一段音乐创意 brief，包含风格、情绪、节奏和用途：") },
+    { label: "解题答疑", icon: CircleHelpIcon, action: () => {
+      setAgentTarget("learning");
+      setInput("请帮我解答这道题，并说明推理过程：");
+    } },
+    { label: "AI 表格", icon: Table2, action: () => setInput("请把以下内容整理成一张结构清晰的表格：") },
+  ];
+
+  function RadioIcon({ size = 18 }: { size?: number }) {
+    return <Network size={size} />;
+  }
+
+  function CircleHelpIcon({ size = 18 }: { size?: number }) {
+    return <BookOpen size={size} />;
+  }
+
+  function openCloudFilePicker() {
+    setAttachmentMenuOpen(false);
+    setStatus("已打开云盘入口");
+    onNavigate("profile");
+  }
+
+  function openUploadPicker() {
+    setAttachmentMenuOpen(false);
+    fileInputRef.current?.click();
+  }
+
+  function appendPrompt(prompt: string) {
+    setInput(prompt);
+    setStatus("已填入追问");
+  }
+
+  function runMoreAction(action: () => void) {
+    setMoreMenuOpen(false);
+    action();
+  }
+
+  function renderAssistantContent(message: ChatMessage) {
+    if (message.id !== "doubao_seed_reply") {
+      const visibleContent = cleanAssistantMessageContent(message.content);
+      return (
+        <div className="ai-redesign-text-answer">
+          {visibleContent || (message.streaming ? "正在组织回答…" : "我已经收到，会直接给你可执行的下一步。")}
+          {message.streaming && <span className="stream-cursor" />}
+        </div>
+      );
+    }
+
+    return (
+      <>
+        <section className="ai-redesign-code-card">
+          <div className="ai-redesign-code-header">
+            <strong>plaintext <ChevronDown size={16} /></strong>
+            <div>
+              <button aria-label="复制邮件正文" onClick={() => void copyToClipboard("李迪梅老师您好：\n\n打扰了，附件为我的离职证明文件，请您查阅。\n后续若有其他材料需要补充，我会第一时间配合提供。\n\n郑富")}><Copy size={16} /></button>
+              <button aria-label="插入到输入框" onClick={() => setInput("请继续优化这封离职证明补充邮件：")}><CornerArrowIcon /></button>
+              <button aria-label="展开"><Expand size={16} /></button>
+            </div>
+          </div>
+          <pre>{`李迪梅老师您好：
+
+打扰了，附件为我的离职证明文件，请您查阅。
+后续若有其他材料需要补充，我会第一时间配合提供。
+
+郑富`}</pre>
+        </section>
+
+        <section className="ai-redesign-answer-block">
+          <div className="ai-redesign-answer-title">
+            <span><Check size={15} /></span>
+            <strong>额外优化建议</strong>
+          </div>
+          <p><b>1. 邮件主题：</b> 建议改成 <code>【补充材料】郑富 - 离职证明</code>，方便 HR 快速归档和识别。</p>
+          <p><b>2. 附件命名：</b> 可以把文件重命名为 <code>郑富_离职证明.pdf</code>，更清晰规范。</p>
+          <p>需要我帮你把邮件主题和正文一起改成完整可直接发送的版本吗？</p>
+        </section>
+      </>
+    );
+  }
+
+  function CornerArrowIcon() {
+    return <ChevronRight size={16} />;
+  }
 
   return (
     <div className={appClassName}>
-      <aside className={cx("ai-redesign-sidebar", sidebarCollapsed && "is-collapsed")}>
-        <div className="ai-redesign-brand-row">
-          <button className="ai-redesign-brand-mark" aria-label="知己 AI" onClick={() => onNavigate("friend")}>
-            <Sparkles size={21} />
-          </button>
-          <div className="ai-redesign-brand-copy">
-            <strong>知己</strong>
-            <span>Personal AI</span>
-          </div>
-          <button className="ai-redesign-icon-button sidebar-collapse" onClick={() => setSidebarCollapsed((value) => !value)} aria-label="收起侧边栏">
-            <LayoutDashboard size={17} />
-          </button>
-        </div>
-
-        <button className="ai-redesign-new-chat" onClick={startConversation}>
-          <Plus size={17} />
-          <span>新建对话</span>
-          <kbd>⌘ K</kbd>
-        </button>
-
+      <aside className="ai-redesign-sidebar">
         <button className="ai-redesign-search-shell" onClick={() => onOpenTopPanel("search")}>
           <Search size={16} />
-          <span>搜索对话与项目</span>
+          <span>搜索...</span>
+          <kbd>Ctrl K</kbd>
         </button>
 
-        <nav className="ai-redesign-nav" aria-label="主导航">
-          {navItems.map((item) => {
+        <button className="ai-redesign-doubao-row" onClick={() => onNavigate("profile")}>
+          <img src="/persona-avatars/avatar-03.svg" alt="" />
+          <span>豆包</span>
+        </button>
+
+        <nav className="ai-redesign-nav" aria-label="主功能">
+          {sidebarItems.map((item) => {
             const Icon = item.icon;
             return (
               <button
-                key={item.key}
-                className={cx("ai-redesign-nav-item", item.key === "friend" && "is-active")}
-                onClick={() => onNavigate(item.key)}
-                title={sidebarCollapsed ? item.label : undefined}
+                key={item.label}
+                className="ai-redesign-nav-item"
+                onClick={() => {
+                  setSidebarMoreOpen(false);
+                  item.action();
+                }}
               >
-                <span className="ai-redesign-nav-icon"><Icon size={18} /></span>
-                <span className="ai-redesign-nav-label">{item.label}</span>
-                {item.key === "profile" && <span className="ai-redesign-nav-badge">记忆</span>}
+                <Icon size={21} />
+                <span>{item.label}</span>
               </button>
             );
           })}
+          <div className="ai-redesign-sidebar-more-anchor">
+            <button
+              className={cx("ai-redesign-nav-item ai-redesign-nav-more", sidebarMoreOpen && "is-active")}
+              onClick={() => setSidebarMoreOpen((value) => !value)}
+            >
+              <Grid2X2Icon />
+              <span>更多</span>
+              <ChevronRight size={19} />
+            </button>
+            {sidebarMoreOpen && (
+              <div className="ai-redesign-sidebar-more-menu">
+                {sidebarMoreItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.label}
+                      onClick={() => {
+                        setSidebarMoreOpen(false);
+                        item.action();
+                      }}
+                    >
+                      <Icon size={18} />
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </nav>
 
-        <div className="ai-redesign-sidebar-bottom">
-          <div className="ai-redesign-theme-switch" role="group" aria-label="主题切换">
-            <button className={!dark ? "is-active" : ""} onClick={() => setDark(false)}>
-              <Sparkles size={15} />
-              <span>浅色</span>
-            </button>
-            <button className={dark ? "is-active" : ""} onClick={() => setDark(true)}>
-              <Brain size={15} />
-              <span>深色</span>
-            </button>
+        <section className="ai-redesign-history">
+          <h2>历史对话</h2>
+          <div>
+            {historyItems.map((item) => {
+              const isActive = item.id === sessionId || item.title === conversationTitle;
+              return (
+                <button
+                  key={item.id}
+                  className={cx("ai-redesign-history-item", isActive && "is-active")}
+                  onClick={() => ("messages" in item ? openConversation(item.id) : item.action())}
+                >
+                  <MessageSquare size={16} />
+                  <span>{item.title}</span>
+                </button>
+              );
+            })}
           </div>
-          <button className="ai-redesign-profile-row" onClick={() => onNavigate("profile")}>
-            <span className="ai-redesign-profile-avatar">{profile.user.avatar || profile.user.name.slice(0, 1) || "我"}</span>
-            <span className="ai-redesign-profile-copy">
-              <strong>{profile.user.name}</strong>
-              <small>已同步 {memoryCount} 条记忆</small>
-            </span>
-            <Settings size={17} />
-          </button>
-        </div>
+        </section>
+
+        <button className="ai-redesign-profile-row" onClick={() => onNavigate("profile")}>
+          <img src="/persona-avatars/avatar-08.svg" alt="" />
+          <span>
+            <strong>生气王小气鬼</strong>
+            <small>{profile.user.name} · {memoryCount} 条记忆</small>
+          </span>
+          <ChevronRight size={18} />
+        </button>
       </aside>
 
       <section className="ai-redesign-workspace">
         <header className="ai-redesign-topbar">
-          <div className="ai-redesign-topbar-title">
-            <button className="ai-redesign-icon-button mobile-menu" onClick={() => setSidebarCollapsed((value) => !value)} aria-label="打开导航">
-              <LayoutDashboard size={19} />
+          <div className="ai-redesign-topbar-left">
+            <button className="ai-redesign-icon-button" onClick={() => setSidebarCollapsed((value) => !value)} aria-label="切换侧栏">
+              <PanelLeft size={21} />
             </button>
-            <div>
-              <h1>AI 对话</h1>
-              <p><span className="ai-redesign-status-dot" />长期记忆已同步</p>
-            </div>
+            <button className="ai-redesign-icon-button" onClick={startConversation} aria-label="新对话">
+              <Pencil size={21} />
+            </button>
+          </div>
+
+          <div className="ai-redesign-topbar-title">
+            <h1>{conversationTitle}</h1>
+            <p>AI 生成可能有误 请核实</p>
           </div>
 
           <div className="ai-redesign-topbar-actions">
-            <button
-              className={cx("ai-redesign-voice-session-button", continuousVoiceActive && "active", voiceCaptureState !== "idle" && "live")}
-              onClick={toggleVoiceConversation}
-              title={continuousVoiceActive ? "结束语音对话" : "开启连续语音对话"}
-            >
-              {voiceCaptureState === "processing" ? <Loader2 className="spin" size={16} /> : <Mic size={16} />}
-              <span>{continuousVoiceActive ? "结束语音" : "语音对话"}</span>
-              <i>{voiceStateLabel}</i>
-            </button>
-            <button
-              className="ai-redesign-mode-button"
-              onClick={() => {
-                const next = responseMode === "deep_think" ? "quick" : "deep_think";
-                setResponseMode(next);
-                setStatus(`${chatModes.find((mode) => mode.key === chatMode)?.label ?? "朋友"}模式 · ${next === "deep_think" ? "深度思考" : "快速响应"}`);
-              }}
-            >
-              <ActiveResponseIcon size={16} />
-              <span>{activeResponseMode.label}</span>
-            </button>
-            <button className="ai-redesign-upgrade-button"><Sparkles size={14} />升级</button>
-            <button className="ai-redesign-icon-button" aria-label="搜索" onClick={() => onOpenTopPanel("search")}><Search size={18} /></button>
-            <button className="ai-redesign-icon-button" aria-label="通知" onClick={() => onOpenTopPanel("notifications")}><Bell size={18} /></button>
-            <button className="ai-redesign-icon-button" aria-label="礼物"><Gift size={18} /></button>
-            <button
-              className={cx("ai-redesign-icon-button", "panel-toggle", projectPanelOpen && "is-active")}
-              aria-label="切换项目面板"
-              onClick={() => setProjectPanelOpen((value) => !value)}
-            >
-              <FolderOpen size={18} />
+            <button className="ai-redesign-icon-button" aria-label="分享" onClick={() => void copyToClipboard(window.location.href)}>
+              <Share2 size={21} />
             </button>
           </div>
         </header>
 
-        <div className="ai-redesign-main-stage">
-          <div className="ai-redesign-chat-column">
-            <main className="ai-redesign-chat-canvas">
-              <div className="ai-redesign-chat-scroll">
-                {messages.length === 0 ? (
-                  <section className="ai-redesign-welcome-panel">
-                    <div className="ai-redesign-welcome-mark"><Sparkles size={27} /></div>
-                    <p className="ai-redesign-eyebrow">你的个人 AI 工作台</p>
-                    <h2>今天想一起完成什么？</h2>
-                    <p className="ai-redesign-welcome-subtitle">从一个任务开始，小知会结合你的长期记忆与当前上下文继续工作。</p>
-                    <div className="ai-redesign-prompt-grid">
-                      {quickPrompts.map((item) => {
-                        const Icon = item.icon;
-                        return (
-                          <button
-                            key={item.title}
-                            className="ai-redesign-prompt-card"
-                            onClick={() => setInput(item.prompt)}
-                          >
-                            <span className={cx("ai-redesign-prompt-icon", item.tone)}><Icon size={19} /></span>
-                            <span className="ai-redesign-prompt-copy">
-                              <strong>{item.title}</strong>
-                              <small>{item.description}</small>
-                            </span>
-                            <span className="ai-redesign-prompt-add"><Plus size={15} /></span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ) : (
-                  <div className="ai-redesign-conversation">
-                    <div className="ai-redesign-conversation-date">今天 · 19:42</div>
-                    {messages.map((message) => (
-                      <article className={cx("ai-redesign-message-row", message.role === "user" && "user-row")} key={message.id}>
-                        {message.role === "ai" && <span className="ai-redesign-message-avatar assistant-avatar"><Sparkles size={15} /></span>}
-                        <div className={message.role === "user" ? "ai-redesign-user-message" : "ai-redesign-assistant-message"}>
-                          {message.content || (message.streaming ? "正在组织回答…" : "")}
-                          {message.streaming && <span className="stream-cursor" />}
-                          {message.role === "ai" && (
-                            <div className="ai-redesign-message-actions">
-                              <button aria-label="复制" onClick={() => void copyToClipboard(message.content)}><Copy size={15} />复制</button>
-                              <button aria-label="分享"><Network size={15} />分享</button>
-                            </div>
-                          )}
-                          <time>{message.time}</time>
+        <main className="ai-redesign-chat-column">
+          <div className="ai-redesign-chat-scroll">
+            <section className="ai-redesign-conversation">
+              {messages.length === 0 ? (
+                <div className="ai-redesign-empty-state">
+                  <Sparkles size={26} />
+                  <h2>今天想聊什么？</h2>
+                  <p>输入一条消息，或从底部选择已有功能开始。</p>
+                </div>
+              ) : (
+                messages.map((message) => (
+                  <article className={cx("ai-redesign-message-row", message.role === "user" && "user-row")} key={message.id}>
+                    {message.role === "user" ? (
+                      <div className="ai-redesign-user-message">{message.content}</div>
+                    ) : (
+                      <div className="ai-redesign-assistant-message">
+                        {renderAssistantContent(message)}
+                        <div className="ai-redesign-message-actions">
+                          <button aria-label="复制" onClick={() => void copyToClipboard(message.content)}><Copy size={18} /></button>
+                          <button aria-label="朗读" onClick={() => speakAssistantReply(message.content, false)}><Volume2 size={18} /></button>
+                          <button aria-label="赞"><ThumbsUp size={18} /></button>
+                          <button aria-label="踩"><ThumbsDown size={18} /></button>
+                          <button aria-label="分享" onClick={() => void copyToClipboard(message.content)}><Share2 size={18} /></button>
+                          <button aria-label="重新生成" onClick={() => void sendMessage()} disabled={isSending || !input.trim()}><RefreshCcw size={18} /></button>
+                          <button aria-label="更多"><span>•••</span></button>
                         </div>
-                        {message.role === "user" && <span className="ai-redesign-message-avatar user-avatar">{profile.user.avatar || "屿"}</span>}
-                      </article>
-                    ))}
-                    {memoryCandidates.length > 0 && (
-                      <div className="ai-redesign-memory-note">
-                        <Brain size={15} />
-                        已识别 {memoryCandidates.length} 条记忆候选，可在“我的”中查看、修正或删除
                       </div>
                     )}
-                    <button className="ai-redesign-regenerate-button" onClick={() => void sendMessage()} disabled={isSending || !input.trim()}>
-                      <RefreshCcw size={15} />重新生成
-                    </button>
-                    <div ref={messagesEndRef} />
-                  </div>
-                )}
-              </div>
-            </main>
+                  </article>
+                ))
+              )}
 
-            <div className="ai-redesign-composer-wrap">
-              <div className="ai-redesign-composer">
-                {(continuousVoiceActive || voiceCaptureState !== "idle") && (
-                  <div className={cx("ai-redesign-voice-panel", voiceCaptureState)}>
-                    <span className="ai-redesign-voice-state">
-                      <Mic size={15} />
-                      {continuousVoiceActive ? "连续语音" : "语音输入"} · {voiceStateLabel}
-                    </span>
-                    <div className="ai-redesign-voice-wave" aria-hidden="true">
-                      {Array.from({ length: 12 }).map((_, index) => (
-                        <i
-                          key={index}
-                          style={{ height: `${7 + Math.max(0.06, voiceLevel) * (index % 4 === 0 ? 24 : index % 3 === 0 ? 18 : 13)}px` }}
-                        />
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (continuousVoiceActive) {
-                          stopVoiceConversation();
-                        } else if (voiceCaptureState === "recording") {
-                          stopVoiceRecording(true);
-                        } else {
-                          stopVoicePlayback();
-                        }
-                      }}
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                )}
-                <textarea
-                  value={input}
-                  onChange={(event) => setInput(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.shiftKey) {
-                      event.preventDefault();
-                      void sendMessage();
-                    }
-                  }}
-                  placeholder={continuousVoiceActive ? "语音对话进行中，也可以随时输入文字。" : voiceMode ? "点击麦克风录音，或继续输入文字。" : "和小知聊点什么……"}
-                  rows={1}
-                />
-                <button className="ai-redesign-send-button" onClick={() => void sendMessage()} disabled={isSending || !canSend} title="发送">
-                  {isSending ? <Loader2 className="spin" size={18} /> : <Send size={18} />}
-                </button>
-                <div className="ai-redesign-composer-toolbar">
-                  <div className="ai-redesign-composer-tools">
-                    {responseModes.map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <button
-                          className={cx(responseMode === item.key && "active")}
-                          key={item.key}
-                          onClick={() => {
-                            setResponseMode(item.key);
-                            setStatus(`${chatModes.find((mode) => mode.key === chatMode)?.label ?? "朋友"}模式 · ${item.label}`);
-                          }}
-                        >
-                          <Icon size={16} />
-                          <span>{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="ai-redesign-composer-selectors">
-                    <label>
-                      <MessageSquare size={15} />
-                      <select value={chatMode} onChange={(event) => selectChatMode(event.target.value as ChatMode)} aria-label="对话模式">
-                        {chatModes.map((item) => <option value={item.key} key={item.key}>{item.label}</option>)}
-                      </select>
-                    </label>
-                    <label>
-                      <Network size={15} />
-                      <select value={agentTarget} onChange={(event) => setAgentTarget(event.target.value as AgentTarget)} aria-label="目标智能体">
-                        {agentTargets.map((item) => <option value={item.key} key={item.key}>{item.label}</option>)}
-                      </select>
-                    </label>
-                  </div>
+              {memoryCandidates.length > 0 && (
+                <div className="ai-redesign-memory-note">
+                  <Brain size={15} />
+                  已识别 {memoryCandidates.length} 条记忆候选，可在“我的”中查看、修正或删除
                 </div>
-                {(attachmentName || voiceMode) && (
-                  <div className="ai-redesign-composer-state">
-                    {attachmentName && <span>已附加：{attachmentName}</span>}
-                    {voiceMode && <span>语音模式开启</span>}
-                  </div>
-                )}
-                <div className="ai-redesign-compose-bottom">
-                  <div className="ai-redesign-tool-row">
-                    <button title="添加快记" onClick={startQuickNote}><Plus size={18} /></button>
-                    <button title="附件" onClick={() => fileInputRef.current?.click()}><Paperclip size={18} /></button>
-                    <button
-                      className={cx((voiceMode || voiceCaptureState === "recording") && "active", voiceCaptureState === "recording" && "recording")}
-                      title={voiceCaptureState === "recording" ? "停止录音并发送" : "录音发送"}
-                      onClick={toggleQuickVoiceRecording}
-                      disabled={isSending && voiceCaptureState !== "recording"}
-                    >
-                      {voiceCaptureState === "processing" && !continuousVoiceActive ? <Loader2 className="spin" size={18} /> : <Mic size={18} />}
+              )}
+
+              {messages.length > 0 && (
+                <div className="ai-redesign-followups">
+                  {followUpPrompts.map((prompt) => (
+                    <button key={prompt} onClick={() => appendPrompt(prompt)}>
+                      <span>{prompt}</span>
+                      <ChevronRight size={17} />
                     </button>
-                    <input ref={fileInputRef} type="file" hidden accept="image/*,audio/*,video/*" onChange={handleChatAttachmentChange} />
-                  </div>
-                  <span className="ai-redesign-char-count">{input.length} / 3,000</span>
+                  ))}
                 </div>
-              </div>
-              <p className="ai-redesign-composer-note">AI 可能会生成不准确的信息，请核对关键事实。模型：小知 AI 2.0</p>
-            </div>
+              )}
+              <div ref={messagesEndRef} />
+            </section>
           </div>
 
-          <aside className={cx("ai-redesign-project-panel", projectPanelOpen && "is-open")}>
-            <div className="ai-redesign-panel-header">
-              <div>
-                <strong>最近项目</strong>
-                <span>{conversations.length}</span>
-              </div>
-              <button className="ai-redesign-icon-button panel-close" onClick={() => setProjectPanelOpen(false)} aria-label="关闭项目面板"><X size={17} /></button>
-            </div>
-
-            <button className="ai-redesign-new-project-card" onClick={startConversation}>
-              <span className="ai-redesign-new-project-icon"><Plus size={18} /></span>
-              <span><strong>新建项目</strong><small>将对话、文件与记忆放在一起</small></span>
-            </button>
-
-            <div className="ai-redesign-project-list">
-              {conversations.map((item) => (
-                <button
-                  key={item.id}
-                  className={cx("ai-redesign-project-card", item.id === sessionId && "is-active")}
-                  onClick={() => openConversation(item.id)}
-                >
-                  <span className="ai-redesign-project-copy">
-                    <strong>{item.title}</strong>
-                    <small>{item.summary}</small>
+          <div className="ai-redesign-composer-wrap">
+            <div className="ai-redesign-composer">
+              {(continuousVoiceActive || voiceCaptureState !== "idle") && (
+                <div className={cx("ai-redesign-voice-panel", voiceCaptureState)}>
+                  <span className="ai-redesign-voice-state">
+                    <Mic size={15} />
+                    {continuousVoiceActive ? "连续语音" : "语音输入"} · {voiceStateLabel}
                   </span>
-                  <span className="ai-redesign-project-check">{item.id === sessionId && <Check size={13} />}</span>
-                </button>
-              ))}
-            </div>
+                  <div className="ai-redesign-voice-wave" aria-hidden="true">
+                    {Array.from({ length: 12 }).map((_, index) => (
+                      <i
+                        key={index}
+                        style={{ height: `${7 + Math.max(0.06, voiceLevel) * (index % 4 === 0 ? 24 : index % 3 === 0 ? 18 : 13)}px` }}
+                      />
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (continuousVoiceActive) {
+                        stopVoiceConversation();
+                      } else if (voiceCaptureState === "recording") {
+                        stopVoiceRecording(true);
+                      } else {
+                        stopVoicePlayback();
+                      }
+                    }}
+                    aria-label="结束语音"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
 
-            <div className="ai-redesign-memory-card">
-              <div className="ai-redesign-memory-card-title">
-                <span><Brain size={17} /></span>
-                <strong>个人记忆</strong>
+              <textarea
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void sendMessage();
+                  }
+                }}
+                placeholder="发消息..."
+                rows={1}
+              />
+
+              {(attachmentName || voiceMode) && (
+                <div className="ai-redesign-composer-state">
+                  {attachmentName && <span>已附加：{attachmentName}</span>}
+                  {voiceMode && <span>语音模式开启</span>}
+                </div>
+              )}
+
+              <div className="ai-redesign-composer-toolbar">
+                <div className="ai-redesign-composer-tools">
+                  <div className="ai-redesign-menu-anchor">
+                    <button
+                      className={cx("ai-redesign-plus-button", attachmentMenuOpen && "is-active")}
+                      onClick={() => {
+                        setAttachmentMenuOpen((value) => !value);
+                        setMoreMenuOpen(false);
+                      }}
+                      aria-label="添加附件"
+                    >
+                      <Plus size={24} />
+                    </button>
+                    {attachmentMenuOpen && (
+                      <div className="ai-redesign-tool-menu ai-redesign-attachment-menu">
+                        <button onClick={openCloudFilePicker}><Cloud size={19} />选择云盘文件</button>
+                        <button onClick={openUploadPicker}><UploadCloud size={19} />上传文件或图片</button>
+                      </div>
+                    )}
+                  </div>
+                  <span className="ai-redesign-tool-separator" />
+                  <button
+                    className={cx(responseMode === "deep_think" && "is-active")}
+                    onClick={() => {
+                      const next = responseMode === "deep_think" ? "quick" : "deep_think";
+                      setResponseMode(next);
+                      setStatus(next === "deep_think" ? "深度思考 · 已开启" : "朋友模式 · 快速响应");
+                    }}
+                  >
+                    <Brain size={19} />
+                    深度思考
+                  </button>
+                  <button
+                    className={cx(responseMode === "web_search" && "is-active")}
+                    onClick={() => {
+                      const next = responseMode === "web_search" ? "quick" : "web_search";
+                      setResponseMode(next);
+                      setStatus(next === "web_search" ? "联网搜索 · 已开启" : "朋友模式 · 快速响应");
+                    }}
+                  >
+                    <Search size={19} />
+                    联网搜索
+                  </button>
+                  <button
+                    className={cx(continuousVoiceActive && "is-active", voiceCaptureState === "recording" && "recording")}
+                    onClick={toggleVoiceConversation}
+                    aria-label={continuousVoiceActive ? "结束语音对话" : "开启语音对话"}
+                    title={voiceStateLabel}
+                  >
+                    {voiceCaptureState === "processing" ? <Loader2 className="spin" size={19} /> : <Mic size={19} />}
+                    语音对话
+                  </button>
+                  <button onClick={() => setInput("请帮我生成一张图片，画面内容是：")}><ImagePlus size={19} />图像生成</button>
+                  <button onClick={() => setInput("请帮我生成一段视频脚本，主题是：")}><Monitor size={19} />视频生成</button>
+                  <button onClick={() => {
+                    setAgentTarget("work");
+                    setInput("帮我生成一份 PPT：");
+                  }}><span className="ai-redesign-letter-icon">P</span>PPT生成</button>
+                  <div className="ai-redesign-menu-anchor">
+                    <button
+                      className={cx(moreMenuOpen && "is-active")}
+                      onClick={() => {
+                        setMoreMenuOpen((value) => !value);
+                        setAttachmentMenuOpen(false);
+                      }}
+                    >
+                      <Grid2X2Icon />
+                      更多
+                    </button>
+                    {moreMenuOpen && (
+                      <div className="ai-redesign-tool-menu ai-redesign-more-menu">
+                        {moreActions.map((item) => {
+                          const Icon = item.icon;
+                          return (
+                            <button key={item.label} onClick={() => runMoreAction(item.action)}>
+                              <Icon size={19} />
+                              {item.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {canSend && (
+                  <button
+                    className="ai-redesign-send-button"
+                    onClick={() => void sendMessage()}
+                    disabled={isSending}
+                    aria-label="发送"
+                  >
+                    {isSending ? <Loader2 className="spin" size={22} /> : <Send size={22} />}
+                  </button>
+                )}
               </div>
-              <p>小知已从近期对话中沉淀 {memoryCount} 条长期记忆。当前项目：{activeThread?.title ?? "新的对话"}。</p>
-              <button onClick={() => onNavigate("profile")}>查看与管理</button>
+              <input ref={fileInputRef} type="file" hidden accept="image/*,audio/*,video/*" onChange={handleChatAttachmentChange} />
             </div>
-          </aside>
-        </div>
+          </div>
+        </main>
       </section>
-
-      {projectPanelOpen && <button className="ai-redesign-panel-backdrop" aria-label="关闭项目面板" onClick={() => setProjectPanelOpen(false)} />}
     </div>
   );
+
+  function Grid2X2Icon({ size = 21 }: { size?: number }) {
+    return <Boxes size={size} />;
+  }
 }
 
 type WorkToolKey =
