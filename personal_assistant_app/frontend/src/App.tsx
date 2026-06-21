@@ -84,7 +84,7 @@ import {
   updatePersona,
   updatePreference,
   updateProfileUser,
-  uploadLearningDocument,
+  uploadLearningFile,
 } from "./api/client";
 import { PersonaStudio } from "./components/PersonaStudio";
 import { WorkAgentRedesign } from "./pages/WorkAgentRedesign";
@@ -3165,41 +3165,6 @@ function planStatusLabel(status: LearningPlanItem["status"]) {
   }[status];
 }
 
-const safeLearningTextExtensions = new Set([".txt", ".md", ".markdown", ".csv", ".json", ".html", ".htm"]);
-const blockedLearningBinaryExtensions = new Set([".doc", ".docx", ".pdf", ".ppt", ".pptx", ".xls", ".xlsx", ".zip"]);
-
-function fileExtension(fileName: string) {
-  const index = fileName.lastIndexOf(".");
-  return index >= 0 ? fileName.slice(index).toLowerCase() : "";
-}
-
-function isSafeLearningTextFile(file: File) {
-  const extension = fileExtension(file.name);
-  if (blockedLearningBinaryExtensions.has(extension)) return false;
-  return safeLearningTextExtensions.has(extension) || file.type.startsWith("text/") || file.type === "application/json";
-}
-
-function normalizeLearningUploadText(text: string) {
-  return text
-    .replace(/\uFFFD/g, "")
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-function looksLikeBinaryText(text: string) {
-  const sample = text.slice(0, 4000);
-  if (!sample.trim()) return true;
-  if (sample.includes("PK\u0003\u0004") || sample.startsWith("%PDF")) return true;
-  const replacementCount = (sample.match(/\uFFFD/g) ?? []).length;
-  const controlCount = [...sample].filter((char) => {
-    const code = char.charCodeAt(0);
-    return code < 32 && char !== "\n" && char !== "\r" && char !== "\t";
-  }).length;
-  return replacementCount > 2 || controlCount / Math.max(sample.length, 1) > 0.02;
-}
-
 function LearningWorkbenchPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [workspace, setWorkspace] = useState<LearningWorkspace | null>(null);
@@ -3286,26 +3251,7 @@ function LearningWorkbenchPage() {
     setUploading(true);
     setNotice("");
     try {
-      if (!isSafeLearningTextFile(file)) {
-        setNotice("当前安全上传支持 TXT、Markdown、CSV、JSON、HTML。Word/PDF 请先导出为文本后再投递，避免生成乱码课程包。");
-        return;
-      }
-      const raw = await file.text();
-      if (looksLikeBinaryText(raw)) {
-        setNotice("这份文件像是二进制文档，不能直接作为文本切块。请先转成可复制文本后再投递。");
-        return;
-      }
-      const content = normalizeLearningUploadText(raw).slice(0, 230_000);
-      if (!content) {
-        setNotice("这个文件没有读到可用文本。");
-        return;
-      }
-      const result = await uploadLearningDocument({
-        file_name: file.name,
-        content,
-        mime_type: file.type,
-        size: file.size,
-      });
+      const result = await uploadLearningFile(file);
       applyWorkspace(result.workspace);
       setQuestion(`请像老师一样带我学习《${result.document.name}》，先讲整体结构，再给我课后练习。`);
       setNotice(`《${result.document.name}》已切成 ${result.document.chunk_count} 个片段，并进入学习知识库。`);
@@ -3495,14 +3441,14 @@ function LearningWorkbenchPage() {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".txt,.md,.markdown,.csv,.json,.html,.htm,text/plain,text/markdown,text/csv,application/json,text/html"
+              accept=".txt,.md,.markdown,.csv,.tsv,.json,.html,.htm,.docx,.xlsx,.pdf,.png,.jpg,.jpeg,.webp,text/plain,text/markdown,text/csv,text/tab-separated-values,application/json,text/html,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/png,image/jpeg,image/webp"
               onChange={(event) => void handleFiles(event.target.files)}
             />
             <div className="learning-upload-title">
               <span>{uploading ? <Loader2 className="spin" size={15} /> : <Paperclip size={15} />}</span>
               <strong>资料接入</strong>
             </div>
-            <p>把文本、Markdown 或网页资料拖进来，自动切块成课程上下文。</p>
+            <p>把文档、表格、PDF 或图片资料拖进来，自动切块成课程上下文。</p>
             <button onClick={() => fileInputRef.current?.click()} disabled={uploading}>
               <FileText size={14} />
               选择文档

@@ -12,6 +12,8 @@ dependencies = [
   "uvicorn[standard]>=0.30.0",
   "httpx>=0.27.0",
   "pydantic>=2.7.0",
+  "python-multipart>=0.0.9",
+  "pypdf>=4.3.0",
 ]
 
 [project.optional-dependencies]
@@ -21,4 +23,3 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
-

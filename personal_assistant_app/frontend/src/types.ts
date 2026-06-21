@@ -90,7 +90,9 @@ export interface LearningDocument {
   size: number;
   uploaded_at: string;
   status: string;
+  parser?: string;
   chunk_count: number;
+  section_count?: number;
   knowledge_count: number;
   summary: string;
 }

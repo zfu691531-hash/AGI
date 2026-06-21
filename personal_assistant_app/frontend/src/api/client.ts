@@ -169,6 +169,17 @@ export async function uploadLearningDocument(payload: {
   );
 }
 
+export async function uploadLearningFile(file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return parseResponse<{ workspace: LearningWorkspace; document: LearningDocument; chunks: Array<Record<string, unknown>> }>(
+    await fetch(`${API_BASE}/v1/learning/documents/upload`, {
+      method: "POST",
+      body: form,
+    }),
+  );
+}
+
 export async function updateLearningPlan(items: LearningPlanItem[]) {
   return parseResponse<LearningWorkspace>(
     await fetch(`${API_BASE}/v1/learning/plan`, {

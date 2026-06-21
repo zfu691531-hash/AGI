@@ -1,4 +1,4 @@
-from memory_platform.domain.enums import MemoryLayer, MemoryModality
+from memory_platform.domain.enums import MemoryLayer, MemoryModality, coerce_memory_layer
 from memory_platform.domain.models import MemoryAtom, RecallItem, RecallPolicy
 from memory_platform.plugins.base import BaseScenarioPlugin
 
@@ -23,6 +23,12 @@ class EducationPlugin(BaseScenarioPlugin):
         }
 
     def classify_layer(self, atom: MemoryAtom) -> MemoryLayer:
+        explicit = atom.metadata.get("layer")
+        if explicit:
+            try:
+                return coerce_memory_layer(str(explicit))
+            except ValueError:
+                pass
         text = atom.content
         if any(tag in atom.psychological_tags for tag in {"self_doubt", "anxiety"}):
             return MemoryLayer.OPINION
@@ -33,6 +39,13 @@ class EducationPlugin(BaseScenarioPlugin):
         if any(word in text for word in ("错题", "考试", "作业", "知识点", "二次函数", "几何")):
             return MemoryLayer.FACT
         return super().classify_layer(atom)
+
+    def normalized_key(self, atom: MemoryAtom, layer: MemoryLayer, default_key: str) -> str:
+        if atom.metadata.get("category") == "learning_document_chunk" and atom.metadata.get("chunk_id"):
+            document_id = str(atom.metadata.get("document_id") or "unknown_document")
+            chunk_id = str(atom.metadata["chunk_id"])
+            return f"edu:knowledge:{document_id}:{chunk_id}"
+        return default_key
 
     def default_recall_policy(self, query: str, context: dict, mode: str = "auto") -> RecallPolicy:
         policy = super().default_recall_policy(query, context, mode)

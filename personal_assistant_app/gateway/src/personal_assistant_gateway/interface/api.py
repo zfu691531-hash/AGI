@@ -1,20 +1,30 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import csv
+import html as html_lib
+import importlib.util
+import io
 import json
+import mimetypes
 import os
 import re
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Literal
 from uuid import uuid4
+from xml.etree import ElementTree
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+
+_HAS_MULTIPART = bool(importlib.util.find_spec("python_multipart") or importlib.util.find_spec("multipart"))
 
 
 def utc_now() -> datetime:
@@ -147,9 +157,18 @@ class LearningAskRequest(UserScopedRequest):
 
 class LearningDocumentIngestRequest(UserScopedRequest):
     file_name: str = Field(min_length=1, max_length=180)
-    content: str = Field(min_length=1, max_length=240_000)
+    content: str = Field(min_length=1, max_length=16_000_000)
     mime_type: str = Field(default="", max_length=120)
     size: int = Field(default=0, ge=0)
+    content_encoding: Literal["text", "base64", "data_url"] = "text"
+    chunk_size: int = Field(default=900, ge=300, le=2400)
+    overlap: int = Field(default=120, ge=0, le=800)
+
+
+class LearningKnowledgeSearchRequest(UserScopedRequest):
+    query: str = Field(min_length=1, max_length=1000)
+    top_k: int = Field(default=8, ge=1, le=30)
+    include_neighbors: bool = True
 
 
 class LearningPlanItemRequest(BaseModel):
@@ -1268,8 +1287,86 @@ def _learning_workspace(state: dict[str, Any]) -> dict[str, Any]:
     return workspace
 
 
+LEARNING_DOCUMENT_MEMORY_WRITE_LIMIT = int(os.getenv("LEARNING_DOCUMENT_MEMORY_WRITE_LIMIT", "64"))
+SUPPORTED_LEARNING_FILE_HINTS = [
+    ".txt",
+    ".md",
+    ".markdown",
+    ".csv",
+    ".tsv",
+    ".json",
+    ".html",
+    ".htm",
+    ".docx",
+    ".xlsx",
+    ".pdf",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+]
+
+
+class LearningDocumentParseError(ValueError):
+    def __init__(self, code: str, message: str, status_code: int = 400, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status_code = status_code
+        self.details = details or {}
+
+
+@dataclass
+class ParsedLearningDocument:
+    text: str
+    parser: str
+    mime_type: str
+    warnings: list[str]
+    metadata: dict[str, Any]
+
+
+def _data_url_parts(value: str) -> tuple[str, bytes] | None:
+    if not value.startswith("data:") or "," not in value:
+        return None
+    header, payload = value.split(",", 1)
+    mime = header[5:].split(";", 1)[0] or "application/octet-stream"
+    try:
+        if ";base64" in header:
+            return mime, base64.b64decode(payload, validate=False)
+        return mime, payload.encode("utf-8")
+    except Exception as exc:  # noqa: BLE001
+        raise LearningDocumentParseError("INVALID_DATA_URL", f"无法解析 data URL：{exc}") from exc
+
+
+def _guess_mime_type(file_name: str, mime_type: str = "") -> str:
+    if mime_type:
+        return mime_type.split(";", 1)[0].strip().lower()
+    guessed, _ = mimetypes.guess_type(file_name)
+    return (guessed or "text/plain").lower()
+
+
+def _file_suffix(file_name: str) -> str:
+    return Path(file_name or "").suffix.lower()
+
+
+def _decode_text_bytes(data: bytes, *, preferred: str = "") -> tuple[str, str]:
+    encodings = [preferred] if preferred else []
+    encodings.extend(["utf-8-sig", "utf-8", "gb18030", "latin-1"])
+    seen: set[str] = set()
+    for encoding in encodings:
+        if not encoding or encoding in seen:
+            continue
+        seen.add(encoding)
+        try:
+            return data.decode(encoding), encoding
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace"), "utf-8-replace"
+
+
 def _clean_document_text(content: str) -> str:
     text = content.replace("\r\n", "\n").replace("\r", "\n")
+    text = html_lib.unescape(text)
     text = text.replace("\ufffd", "")
     text = re.sub(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]", " ", text)
     text = re.sub(r"[ \t]{2,}", " ", text)
@@ -1277,27 +1374,445 @@ def _clean_document_text(content: str) -> str:
     return text.strip()
 
 
+def _strip_html_document(text: str) -> str:
+    text = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", text)
+    text = re.sub(r"(?is)<br\s*/?>", "\n", text)
+    text = re.sub(r"(?is)</(p|div|section|article|h[1-6]|li|tr|table)>", "\n", text)
+    text = re.sub(r"(?is)<[^>]+>", " ", text)
+    return _clean_document_text(text)
+
+
+def _delimited_table_to_text(text: str, *, delimiter: str | None = None, max_rows: int = 2000) -> str:
+    sample = text[:4096]
+    if delimiter is None:
+        try:
+            dialect = csv.Sniffer().sniff(sample, delimiters=",\t;|")
+            delimiter = dialect.delimiter
+        except csv.Error:
+            delimiter = "\t" if "\t" in sample else ","
+    rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    rows = rows[:max_rows]
+    if not rows:
+        return ""
+    headers = [str(cell).strip() for cell in rows[0]]
+    has_header = any(headers) and len(rows) > 1
+    lines = ["表格资料："]
+    if has_header:
+        lines.append("字段：" + " | ".join(header or f"列{index + 1}" for index, header in enumerate(headers)))
+        data_rows = rows[1:]
+    else:
+        data_rows = rows
+    for row_index, row in enumerate(data_rows, start=1):
+        cells = [str(cell).strip() for cell in row]
+        if not any(cells):
+            continue
+        if has_header:
+            pairs = [
+                f"{(headers[index] or f'列{index + 1}')}={cells[index]}"
+                for index in range(min(len(headers), len(cells)))
+                if cells[index]
+            ]
+            lines.append(f"第 {row_index} 行：" + "；".join(pairs))
+        else:
+            lines.append(f"第 {row_index} 行：" + " | ".join(cells))
+    return "\n".join(lines)
+
+
+def _xml_text(element: ElementTree.Element) -> str:
+    return "".join(element.itertext()).strip()
+
+
+def _xlsx_to_text(data: bytes, *, max_rows: int = 2000) -> tuple[str, dict[str, Any]]:
+    try:
+        workbook = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise LearningDocumentParseError("INVALID_XLSX", "无法读取 xlsx 文件结构。") from exc
+
+    namespace = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    shared_strings: list[str] = []
+    if "xl/sharedStrings.xml" in workbook.namelist():
+        root = ElementTree.fromstring(workbook.read("xl/sharedStrings.xml"))
+        for item in root.findall(".//m:si", namespace):
+            shared_strings.append(_xml_text(item))
+
+    lines: list[str] = []
+    sheet_count = 0
+    row_count = 0
+    for name in sorted(item for item in workbook.namelist() if item.startswith("xl/worksheets/sheet") and item.endswith(".xml")):
+        sheet_count += 1
+        lines.append(f"工作表 {sheet_count}:")
+        root = ElementTree.fromstring(workbook.read(name))
+        for row in root.findall(".//m:sheetData/m:row", namespace):
+            if row_count >= max_rows:
+                break
+            values: list[str] = []
+            for cell in row.findall("m:c", namespace):
+                value_node = cell.find("m:v", namespace)
+                inline_node = cell.find("m:is", namespace)
+                if value_node is None and inline_node is None:
+                    values.append("")
+                    continue
+                value = _xml_text(inline_node) if inline_node is not None else (value_node.text or "")
+                if cell.attrib.get("t") == "s":
+                    try:
+                        value = shared_strings[int(value)]
+                    except (ValueError, IndexError):
+                        pass
+                values.append(value.strip())
+            if any(values):
+                row_count += 1
+                lines.append(f"第 {row_count} 行：" + " | ".join(values))
+        if row_count >= max_rows:
+            lines.append("表格过长，已截断到解析上限。")
+            break
+    return "\n".join(lines), {"sheet_count": sheet_count, "row_count": row_count}
+
+
+def _docx_to_text(data: bytes) -> tuple[str, dict[str, Any]]:
+    try:
+        document = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise LearningDocumentParseError("INVALID_DOCX", "无法读取 docx 文件结构。") from exc
+    if "word/document.xml" not in document.namelist():
+        raise LearningDocumentParseError("INVALID_DOCX", "docx 内没有正文 document.xml。")
+    namespace = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    root = ElementTree.fromstring(document.read("word/document.xml"))
+    paragraphs = []
+    for para in root.findall(".//w:p", namespace):
+        text = "".join(node.text or "" for node in para.findall(".//w:t", namespace)).strip()
+        if text:
+            paragraphs.append(text)
+    return "\n\n".join(paragraphs), {"paragraph_count": len(paragraphs)}
+
+
+def _pdf_to_text(data: bytes) -> tuple[str, dict[str, Any]]:
+    reader_cls = None
+    try:
+        from pypdf import PdfReader  # type: ignore
+
+        reader_cls = PdfReader
+    except Exception:
+        try:
+            from PyPDF2 import PdfReader  # type: ignore
+
+            reader_cls = PdfReader
+        except Exception as exc:
+            raise LearningDocumentParseError(
+                "PDF_PARSER_UNAVAILABLE",
+                "当前环境缺少 PDF 解析库。请安装 pypdf，或通过 multipart 接口上传可复制文本版本。",
+                status_code=503,
+            ) from exc
+    try:
+        reader = reader_cls(io.BytesIO(data))
+        page_texts = []
+        for index, page in enumerate(reader.pages, start=1):
+            text = page.extract_text() or ""
+            if text.strip():
+                page_texts.append(f"第 {index} 页\n{text.strip()}")
+        return "\n\n".join(page_texts), {"page_count": len(reader.pages)}
+    except Exception as exc:  # noqa: BLE001
+        raise LearningDocumentParseError("PDF_PARSE_FAILED", f"PDF 文本提取失败：{exc}") from exc
+
+
+def _json_to_text(text: str) -> str:
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+    return json.dumps(parsed, ensure_ascii=False, indent=2)
+
+
+def _image_to_learning_text(config: GatewayConfig, file_name: str, data: bytes, mime_type: str) -> str:
+    if not _aliyun_settings(config, "multimodal"):
+        raise LearningDocumentParseError(
+            "IMAGE_TEXT_EXTRACTION_UNAVAILABLE",
+            "图片资料需要配置 DASHSCOPE_API_KEY 或 PERSONAL_ASSISTANT_ALIYUN_API_KEY 后才能抽取文字和视觉内容。",
+            status_code=503,
+        )
+    encoded = base64.b64encode(data).decode("ascii")
+    data_url = f"data:{mime_type or 'image/png'};base64,{encoded}"
+    request = FriendChatRequest(
+        message="请提取这张学习图片里的所有可读文字、公式、图表含义和关键知识点，用中文分条输出，保留原始术语。",
+        attachments=[ChatAttachmentRequest(kind="image", url=data_url, name=file_name, mime_type=mime_type)],
+        agent_target="learning",
+    )
+    return _generate_multimodal_reply(config, request, request.attachments, [], [])
+
+
+def _parse_learning_document_bytes(
+    config: GatewayConfig,
+    *,
+    file_name: str,
+    data: bytes,
+    mime_type: str = "",
+) -> ParsedLearningDocument:
+    suffix = _file_suffix(file_name)
+    mime = _guess_mime_type(file_name, mime_type)
+    warnings: list[str] = []
+    metadata: dict[str, Any] = {"suffix": suffix, "input_mime_type": mime_type or "", "detected_mime_type": mime}
+    text = ""
+    parser = "text"
+
+    if mime == "application/pdf" or suffix == ".pdf" or data.startswith(b"%PDF"):
+        text, extra = _pdf_to_text(data)
+        parser = "pdf:pypdf"
+        metadata.update(extra)
+    elif suffix == ".xlsx" or mime in {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}:
+        text, extra = _xlsx_to_text(data)
+        parser = "xlsx:zip-xml"
+        metadata.update(extra)
+    elif suffix == ".docx" or mime in {"application/vnd.openxmlformats-officedocument.wordprocessingml.document"}:
+        text, extra = _docx_to_text(data)
+        parser = "docx:zip-xml"
+        metadata.update(extra)
+    elif mime.startswith("image/") or suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
+        text = _image_to_learning_text(config, file_name, data, mime)
+        parser = "image:aliyun-vl"
+    else:
+        decoded, encoding = _decode_text_bytes(data)
+        metadata["encoding"] = encoding
+        if suffix == ".json" or mime == "application/json":
+            text = _json_to_text(decoded)
+            parser = "json"
+        elif suffix in {".csv", ".tsv"} or mime in {"text/csv", "text/tab-separated-values"}:
+            delimiter = "\t" if suffix == ".tsv" or mime == "text/tab-separated-values" else None
+            text = _delimited_table_to_text(decoded, delimiter=delimiter)
+            parser = "table:delimited"
+        elif suffix in {".html", ".htm"} or mime == "text/html":
+            text = _strip_html_document(decoded)
+            parser = "html"
+        else:
+            text = decoded
+            parser = "text"
+
+    text = _clean_document_text(text)
+    if not text:
+        raise LearningDocumentParseError("EMPTY_DOCUMENT", "文档没有可读取文本。")
+    if _looks_like_binary_text(text):
+        raise LearningDocumentParseError("UNREADABLE_DOCUMENT", "文档文本包含过多乱码或控制字符，已拒绝写入学习知识库。")
+    return ParsedLearningDocument(text=text, parser=parser, mime_type=mime, warnings=warnings, metadata=metadata)
+
+
+def _parse_learning_document_content(
+    config: GatewayConfig,
+    request: LearningDocumentIngestRequest,
+) -> ParsedLearningDocument:
+    content = request.content
+    data_url = _data_url_parts(content) if request.content_encoding == "data_url" or content.startswith("data:") else None
+    if data_url:
+        mime, data = data_url
+        return _parse_learning_document_bytes(config, file_name=request.file_name, data=data, mime_type=request.mime_type or mime)
+    if request.content_encoding == "base64":
+        try:
+            data = base64.b64decode(content, validate=False)
+        except Exception as exc:  # noqa: BLE001
+            raise LearningDocumentParseError("INVALID_BASE64", f"base64 文档内容解析失败：{exc}") from exc
+        return _parse_learning_document_bytes(config, file_name=request.file_name, data=data, mime_type=request.mime_type)
+
+    mime = _guess_mime_type(request.file_name, request.mime_type)
+    text = content
+    parser = "text"
+    if mime == "application/json" or _file_suffix(request.file_name) == ".json":
+        text = _json_to_text(text)
+        parser = "json"
+    elif mime == "text/html" or _file_suffix(request.file_name) in {".html", ".htm"}:
+        text = _strip_html_document(text)
+        parser = "html"
+    elif mime in {"text/csv", "text/tab-separated-values"} or _file_suffix(request.file_name) in {".csv", ".tsv"}:
+        delimiter = "\t" if mime == "text/tab-separated-values" or _file_suffix(request.file_name) == ".tsv" else None
+        text = _delimited_table_to_text(text, delimiter=delimiter)
+        parser = "table:delimited"
+    if _looks_like_binary_text(text):
+        raise LearningDocumentParseError(
+            "UNREADABLE_DOCUMENT",
+            "这份文件不像可读文本。请使用 multipart 上传原始 PDF/表格/图片，或传入 base64/data URL。",
+        )
+    text = _clean_document_text(text)
+    if not text:
+        raise LearningDocumentParseError("EMPTY_DOCUMENT", "文档没有可读取文本。")
+    return ParsedLearningDocument(
+        text=text,
+        parser=parser,
+        mime_type=mime,
+        warnings=[],
+        metadata={"suffix": _file_suffix(request.file_name), "detected_mime_type": mime},
+    )
+
+
+def _heading_level(line: str) -> int | None:
+    stripped = line.strip()
+    if not stripped:
+        return None
+    markdown = re.match(r"^(#{1,6})\s+(.+)$", stripped)
+    if markdown:
+        return len(markdown.group(1))
+    if re.match(r"^(第[一二三四五六七八九十百千万0-9]+[章节篇讲课]|[一二三四五六七八九十0-9]+[\.、]\s*)", stripped):
+        return 2
+    if len(stripped) <= 42 and not re.search(r"[。！？；;]$", stripped) and re.search(r"[\u4e00-\u9fffA-Za-z0-9]", stripped):
+        return 3
+    return None
+
+
+def _clean_heading_title(line: str) -> str:
+    stripped = line.strip().strip("#").strip()
+    stripped = re.sub(r"^[一二三四五六七八九十0-9]+[\.、]\s*", "", stripped)
+    return stripped[:80] or "未命名章节"
+
+
+def _split_document_sections(text: str) -> list[dict[str, Any]]:
+    lines = text.splitlines()
+    sections: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    char_pos = 0
+    for line in lines:
+        level = _heading_level(line)
+        if level is not None:
+            if current and current["lines"]:
+                sections.append(current)
+            current = {
+                "id": new_id("section"),
+                "index": len(sections) + 1,
+                "title": _clean_heading_title(line),
+                "level": level,
+                "lines": [],
+                "start_char": char_pos,
+            }
+        else:
+            if current is None:
+                current = {
+                    "id": new_id("section"),
+                    "index": 1,
+                    "title": "正文",
+                    "level": 1,
+                    "lines": [],
+                    "start_char": char_pos,
+                }
+            current["lines"].append(line)
+        char_pos += len(line) + 1
+    if current and current["lines"]:
+        sections.append(current)
+
+    if not sections:
+        sections = [{"id": new_id("section"), "index": 1, "title": "正文", "level": 1, "lines": [text], "start_char": 0}]
+    normalized = []
+    for index, section in enumerate(sections, start=1):
+        content = _clean_document_text("\n".join(section.pop("lines", [])))
+        if not content:
+            continue
+        start_char = int(section.get("start_char", 0))
+        normalized.append(
+            {
+                **section,
+                "index": index,
+                "content": content,
+                "end_char": start_char + len(content),
+                "summary": _short_summary(content, section.get("title", "正文")),
+            }
+        )
+    return normalized or [{"id": new_id("section"), "index": 1, "title": "正文", "level": 1, "content": text, "start_char": 0, "end_char": len(text), "summary": _short_summary(text, "正文")}]
+
+
+def _window_slices(text: str, chunk_size: int, overlap: int) -> list[tuple[int, int, str]]:
+    text = _clean_document_text(text)
+    if not text:
+        return []
+    if len(text) <= chunk_size:
+        return [(0, len(text), text)]
+    slices: list[tuple[int, int, str]] = []
+    start = 0
+    while start < len(text):
+        end = min(len(text), start + chunk_size)
+        if end < len(text):
+            boundary = max(text.rfind("\n\n", start + max(120, chunk_size // 2), end), text.rfind("。", start + max(120, chunk_size // 2), end))
+            if boundary > start:
+                end = boundary + 1
+        chunk_text = text[start:end].strip()
+        if chunk_text:
+            slices.append((start, end, chunk_text))
+        if end >= len(text):
+            break
+        start = max(end - overlap, start + 1)
+    return slices
+
+
 def _chunk_document_text(content: str, chunk_size: int = 900, overlap: int = 120) -> list[dict[str, Any]]:
     text = _clean_document_text(content)
     if not text:
         return []
+    sections = _split_document_sections(text)
     chunks: list[dict[str, Any]] = []
-    start = 0
-    while start < len(text):
-        end = min(len(text), start + chunk_size)
-        chunk_text = text[start:end].strip()
-        if chunk_text:
+    doc_summary = _short_summary(text, "资料已进入学习知识库。")
+    chunks.append(
+        {
+            "id": new_id("chunk"),
+            "index": 1,
+            "chunk_type": "document_summary",
+            "content": doc_summary,
+            "retrieval_text": f"文档概要：{doc_summary}",
+            "tokens_estimate": max(1, len(doc_summary) // 2),
+            "parent_id": None,
+            "section_id": None,
+            "section_title": "全文概要",
+            "section_index": 0,
+            "section_path": ["全文概要"],
+            "char_start": 0,
+            "char_end": min(len(text), len(doc_summary)),
+            "summary": doc_summary,
+        }
+    )
+    for section in sections:
+        parent_id = section["id"]
+        section_summary = section["summary"]
+        chunks.append(
+            {
+                "id": new_id("chunk"),
+                "index": len(chunks) + 1,
+                "chunk_type": "section_summary",
+                "content": section_summary,
+                "retrieval_text": f"章节概要：{section['title']}\n{section_summary}",
+                "tokens_estimate": max(1, len(section_summary) // 2),
+                "parent_id": parent_id,
+                "section_id": parent_id,
+                "section_title": section["title"],
+                "section_index": section["index"],
+                "section_path": [section["title"]],
+                "char_start": section["start_char"],
+                "char_end": min(section["end_char"], section["start_char"] + len(section_summary)),
+                "summary": section_summary,
+                "child_chunk_ids": [],
+            }
+        )
+        summary_chunk = chunks[-1]
+        for local_index, (start, end, chunk_text) in enumerate(_window_slices(section["content"], chunk_size, overlap), start=1):
+            chunk_id = new_id("chunk")
+            summary_chunk.setdefault("child_chunk_ids", []).append(chunk_id)
             chunks.append(
                 {
-                    "id": new_id("chunk"),
+                    "id": chunk_id,
                     "index": len(chunks) + 1,
+                    "local_index": local_index,
+                    "chunk_type": "leaf",
                     "content": chunk_text,
+                    "retrieval_text": f"章节：{section['title']}\n章节概要：{section_summary}\n片段：{chunk_text}",
                     "tokens_estimate": max(1, len(chunk_text) // 2),
+                    "parent_id": parent_id,
+                    "section_id": parent_id,
+                    "section_title": section["title"],
+                    "section_index": section["index"],
+                    "section_path": [section["title"]],
+                    "char_start": section["start_char"] + start,
+                    "char_end": section["start_char"] + end,
+                    "summary": section_summary,
+                    "overlap_chars": overlap,
                 }
             )
-        if end >= len(text):
-            break
-        start = max(end - overlap, start + 1)
+    leaf_indexes = [index for index, chunk in enumerate(chunks) if chunk.get("chunk_type") == "leaf"]
+    for position, chunk_index in enumerate(leaf_indexes):
+        chunk = chunks[chunk_index]
+        chunk["prev_chunk_id"] = chunks[leaf_indexes[position - 1]]["id"] if position > 0 else None
+        chunk["next_chunk_id"] = chunks[leaf_indexes[position + 1]]["id"] if position + 1 < len(leaf_indexes) else None
+    for index, chunk in enumerate(chunks, start=1):
+        chunk["index"] = index
     return chunks
 
 
@@ -1331,21 +1846,122 @@ def _short_summary(text: str, fallback: str) -> str:
 def _append_learning_memory(state: dict[str, Any], document: dict[str, Any], chunks: list[dict[str, Any]]) -> None:
     knowledge_memories = state.setdefault("knowledge_memories", {})
     learning_items = knowledge_memories.setdefault("学习", [])
-    for chunk in chunks[:12]:
+    for chunk in reversed(chunks[:160]):
+        metadata_keys = [
+            "chunk_type",
+            "parent_id",
+            "section_id",
+            "section_title",
+            "section_index",
+            "section_path",
+            "summary",
+            "prev_chunk_id",
+            "next_chunk_id",
+            "child_chunk_ids",
+            "char_start",
+            "char_end",
+            "tokens_estimate",
+            "overlap_chars",
+        ]
+        chunk_metadata = {key: chunk.get(key) for key in metadata_keys if key in chunk}
         learning_items.insert(
             0,
             {
                 "node_id": f"kb_{document['id']}_{chunk['index']}",
                 "title": f"{document['name']} · 片段 {chunk['index']}",
-                "content": chunk["content"][:900],
+                "content": chunk["content"][:1600],
                 "scene": "education",
                 "status": "active",
                 "confidence": 0.78,
                 "source_document_id": document["id"],
+                "source_file_name": document["file_name"],
+                "parser": document.get("parser"),
                 "chunk_index": chunk["index"],
+                "chunk_id": chunk["id"],
+                "metadata": chunk_metadata,
             },
         )
-    knowledge_memories["学习"] = learning_items[:80]
+    knowledge_memories["学习"] = learning_items[:240]
+
+
+def _text_terms(text: str) -> set[str]:
+    lowered = text.lower()
+    terms = set(re.findall(r"[a-z0-9_]{2,}", lowered))
+    cjk = re.findall(r"[\u4e00-\u9fff]", text)
+    terms.update(cjk)
+    terms.update("".join(pair) for pair in zip(cjk, cjk[1:]))
+    return {term for term in terms if term}
+
+
+def _lexical_match_score(query: str, text: str) -> float:
+    query_terms = _text_terms(query)
+    text_terms = _text_terms(text)
+    if not query_terms or not text_terms:
+        return 0.0
+    overlap = len(query_terms & text_terms)
+    containment = 1.0 if query.strip() and query.strip().lower() in text.lower() else 0.0
+    return min(1.0, overlap / max(3, len(query_terms)) + containment * 0.25)
+
+
+def _learning_knowledge_items(state: dict[str, Any]) -> list[dict[str, Any]]:
+    items = state.get("knowledge_memories", {}).get("学习", [])
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _search_learning_knowledge_items(
+    state: dict[str, Any],
+    query: str,
+    *,
+    top_k: int = 8,
+    include_neighbors: bool = True,
+) -> list[dict[str, Any]]:
+    items = _learning_knowledge_items(state)
+    by_chunk_id = {str(item.get("chunk_id") or item.get("metadata", {}).get("chunk_id")): item for item in items}
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for item in items:
+        metadata = item.get("metadata", {}) if isinstance(item.get("metadata"), dict) else {}
+        text = "\n".join(
+            [
+                str(item.get("title", "")),
+                str(item.get("content", "")),
+                str(metadata.get("section_title", "")),
+                str(metadata.get("summary", "")),
+            ]
+        )
+        score = _lexical_match_score(query, text)
+        if score <= 0:
+            continue
+        scored.append((score + float(item.get("confidence", 0.0)) * 0.08, item))
+    scored.sort(key=lambda row: row[0], reverse=True)
+    results: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for score, item in scored[:top_k]:
+        chunk_id = str(item.get("chunk_id") or "")
+        metadata = item.get("metadata", {}) if isinstance(item.get("metadata"), dict) else {}
+        result = {
+            **item,
+            "score": round(score, 4),
+            "reason": "learning_knowledge_local_match",
+            "neighbors": [],
+        }
+        if include_neighbors:
+            for neighbor_key in ("prev_chunk_id", "next_chunk_id"):
+                neighbor_id = metadata.get(neighbor_key)
+                neighbor = by_chunk_id.get(str(neighbor_id)) if neighbor_id else None
+                if neighbor:
+                    result["neighbors"].append(
+                        {
+                            "chunk_id": neighbor.get("chunk_id"),
+                            "title": neighbor.get("title"),
+                            "content": neighbor.get("content", "")[:500],
+                            "relation": neighbor_key,
+                        }
+                    )
+        if chunk_id and chunk_id in seen:
+            continue
+        seen.add(chunk_id)
+        results.append(result)
+    return results
 
 
 def _upsert_learning_asset(workspace: dict[str, Any], asset: dict[str, str]) -> None:
@@ -1412,6 +2028,196 @@ def _add_cards_and_exercises(workspace: dict[str, Any], document: dict[str, Any]
         )
     workspace["flashcards"] = cards[:24]
     workspace["exercises"] = exercises[:18]
+
+
+def _learning_chunk_memory_content(document: dict[str, Any], chunk: dict[str, Any]) -> str:
+    prefix = [
+        f"学习资料《{document['name']}》",
+        f"chunk_type={chunk.get('chunk_type')}",
+        f"section={chunk.get('section_title') or '全文'}",
+    ]
+    if chunk.get("summary"):
+        prefix.append(f"summary={chunk['summary']}")
+    return "\n".join([*prefix, "", chunk.get("retrieval_text") or chunk.get("content", "")])
+
+
+def _ingest_learning_document_chunks(
+    config: GatewayConfig,
+    *,
+    tenant_id: str,
+    user_id: str,
+    document: dict[str, Any],
+    chunks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    write_limit = max(0, LEARNING_DOCUMENT_MEMORY_WRITE_LIMIT)
+    statuses: list[str] = []
+    written = 0
+    for chunk in chunks[:write_limit]:
+        metadata = {
+            "category": "learning_document_chunk",
+            "agent": "learning_agent",
+            "source": "learning_upload",
+            "document_id": document["id"],
+            "document_name": document["name"],
+            "file_name": document["file_name"],
+            "parser": document.get("parser"),
+            "chunk_id": chunk["id"],
+            "chunk_index": chunk["index"],
+            "chunk_type": chunk.get("chunk_type"),
+            "parent_id": chunk.get("parent_id"),
+            "section_id": chunk.get("section_id"),
+            "section_title": chunk.get("section_title"),
+            "section_index": chunk.get("section_index"),
+            "section_path": chunk.get("section_path", []),
+            "prev_chunk_id": chunk.get("prev_chunk_id"),
+            "next_chunk_id": chunk.get("next_chunk_id"),
+            "child_chunk_ids": chunk.get("child_chunk_ids", []),
+            "char_start": chunk.get("char_start"),
+            "char_end": chunk.get("char_end"),
+            "tokens_estimate": chunk.get("tokens_estimate"),
+            "overlap_chars": chunk.get("overlap_chars"),
+            "rag_strategy": document.get("rag_strategy"),
+            "subject_type": "user",
+            "subject_id": user_id,
+            "scope": "private",
+            "function": "knowledge_chunk",
+            "layer": "F",
+        }
+        status = _ingest_memory(
+            config,
+            tenant_id,
+            user_id,
+            "education",
+            _learning_chunk_memory_content(document, chunk),
+            metadata,
+        )
+        statuses.append(status)
+        if status == "succeeded":
+            written += 1
+    if not chunks:
+        overall = "no_chunks"
+    elif not statuses:
+        overall = "skipped"
+    elif any(status == "succeeded" for status in statuses):
+        overall = "succeeded"
+    elif all(status == "failed" for status in statuses):
+        overall = "failed"
+    else:
+        overall = "partial"
+    return {
+        "status": overall,
+        "attempted": len(statuses),
+        "written": written,
+        "limit": write_limit,
+        "skipped": max(0, len(chunks) - len(statuses)),
+    }
+
+
+def _store_learning_document(
+    config: GatewayConfig,
+    *,
+    tenant_id: str,
+    user_id: str,
+    file_name: str,
+    mime_type: str,
+    size: int,
+    parsed: ParsedLearningDocument,
+    chunk_size: int,
+    overlap: int,
+) -> dict[str, Any]:
+    state = _load_profile_state(config)
+    workspace = _learning_workspace(state)
+    chunks = _chunk_document_text(parsed.text, chunk_size=chunk_size, overlap=overlap)
+    if not chunks:
+        raise LearningDocumentParseError("EMPTY_DOCUMENT", "文档没有可读取文本。")
+    display_name = Path(file_name).stem or file_name
+    summary = _short_summary(parsed.text, f"{display_name} 已完成切块并进入学习知识库。")
+    section_count = len({chunk.get("section_id") for chunk in chunks if chunk.get("section_id")})
+    rag_strategy = {
+        "version": "learning_rag_v2",
+        "chunk_size": chunk_size,
+        "overlap": overlap,
+        "splitting": ["document_summary", "heading_sections", "section_summary", "sliding_window"],
+        "indexing": ["parent_child", "prev_next_neighbors", "metadata_filters", "memory_vector_projection"],
+    }
+    document = {
+        "id": new_id("doc"),
+        "name": display_name[:80],
+        "file_name": file_name,
+        "mime_type": parsed.mime_type or mime_type,
+        "size": size,
+        "uploaded_at": utc_now().isoformat(),
+        "status": "ready",
+        "parser": parsed.parser,
+        "chunk_count": len(chunks),
+        "section_count": section_count,
+        "knowledge_count": len(chunks),
+        "summary": summary,
+        "parse_warnings": parsed.warnings,
+        "rag_strategy": rag_strategy,
+        "metadata": parsed.metadata,
+    }
+    for chunk in chunks:
+        chunk["document_id"] = document["id"]
+        chunk["document_name"] = document["name"]
+        chunk["source_file_name"] = file_name
+
+    workspace.setdefault("documents", []).insert(0, document)
+    workspace["documents"] = workspace["documents"][:12]
+    concepts = [
+        chunk["content"]
+        for chunk in chunks
+        if chunk.get("chunk_type") == "section_summary" and chunk.get("content")
+    ][:8]
+    concepts = concepts or _sentence_candidates(parsed.text, 8) or [summary]
+    _append_learning_memory(state, document, chunks)
+    _add_document_to_mindmap(workspace, document, concepts)
+    _add_cards_and_exercises(workspace, document, concepts)
+    workspace["current_lesson"] = {
+        "id": f"lesson_{document['id']}",
+        "title": f"精读《{document['name']}》",
+        "subtitle": summary,
+        "duration_minutes": min(90, max(18, len(chunks) * 4)),
+        "cases": min(5, len(concepts)),
+        "practice_count": min(5, len(concepts)),
+    }
+    workspace.setdefault("plan", []).insert(
+        0,
+        {
+            "id": new_id("plan"),
+            "time": "现在",
+            "title": f"精读《{document['name']}》",
+            "detail": f"后端已切成 {len(chunks)} 个 RAG 片段，按章节、概要、父子索引和滑动重叠组织。",
+            "status": "next",
+        },
+    )
+    workspace["plan"] = workspace["plan"][:16]
+    workspace["last_summary"] = f"已读取《{document['name']}》：{summary}"
+    workspace["progress_percent"] = min(100, int(workspace.get("progress_percent", 0)) + 2)
+    _upsert_learning_asset(
+        workspace,
+        {
+            "title": f"《{document['name']}》学习包",
+            "type": "document",
+            "meta": f"{len(chunks)} 个 RAG 片段 · {section_count} 个章节 · {len(concepts)} 张卡片/练习",
+        },
+    )
+    state["learning_workspace"] = workspace
+    _save_profile_state(config, state)
+    memory_projection = _ingest_learning_document_chunks(
+        config,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        document=document,
+        chunks=chunks,
+    )
+    return {
+        "workspace": workspace,
+        "document": document,
+        "chunks": chunks,
+        "memory_projection": memory_projection,
+        "memory_write_status": memory_projection["status"],
+    }
 
 
 def _advance_learning_plan(workspace: dict[str, Any], summary: str) -> None:
@@ -2369,7 +3175,22 @@ def create_app(config: GatewayConfig | None = None) -> FastAPI:
     @app.post("/v1/learning/ask")
     def learning_ask(request: LearningAskRequest):
         recall = _recall_memory(config, request.tenant_id, request.user_id, "education", request.question)
-        memory_sources = _source_items(recall)
+        state = _load_profile_state(config)
+        kb_sources = _search_learning_knowledge_items(state, request.question, top_k=4, include_neighbors=False)
+        memory_sources = [
+            *[
+                {
+                    "id": item.get("chunk_id") or item.get("node_id"),
+                    "title": item.get("title", "学习资料片段"),
+                    "content": item.get("content", ""),
+                    "scene": "education",
+                    "confidence": item.get("confidence", item.get("score", 0.7)),
+                    "reason": item.get("reason", "learning_knowledge_local_match"),
+                }
+                for item in kb_sources
+            ],
+            *_source_items(recall),
+        ][:8]
         output = _generate_learning_output(request, memory_sources)
         memory_write_status = "paused"
         if request.allow_memory_write:
@@ -2390,97 +3211,96 @@ def create_app(config: GatewayConfig | None = None) -> FastAPI:
         _save_profile_state(config, state)
         return workspace
 
+    @app.post("/v1/learning/knowledge/search")
+    def learning_knowledge_search(request: LearningKnowledgeSearchRequest):
+        state = _load_profile_state(config)
+        local_items = _search_learning_knowledge_items(
+            state,
+            request.query,
+            top_k=request.top_k,
+            include_neighbors=request.include_neighbors,
+        )
+        recall = _recall_memory(config, request.tenant_id, request.user_id, "education", request.query)
+        return {
+            "query": request.query,
+            "items": local_items,
+            "memory_sources": _source_items(recall, limit=request.top_k),
+            "memory_context": _memory_context_summary(recall),
+            "total": len(local_items),
+        }
+
     @app.post("/v1/learning/documents")
     def learning_document_ingest(request: LearningDocumentIngestRequest):
-        state = _load_profile_state(config)
-        workspace = _learning_workspace(state)
-        if _looks_like_binary_text(request.content):
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "code": "UNREADABLE_DOCUMENT",
-                    "message": "这份文件不像可读文本。请先把 Word/PDF 导出为 TXT、Markdown 或 HTML 后再投递。",
-                },
-            )
-        text = _clean_document_text(request.content)
-        if _looks_like_binary_text(text):
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "code": "UNREADABLE_DOCUMENT",
-                    "message": "文档文本包含过多乱码或控制字符，已拒绝写入学习知识库。",
-                },
-            )
-        chunks = _chunk_document_text(text)
-        if not chunks:
-            raise HTTPException(status_code=400, detail={"code": "EMPTY_DOCUMENT", "message": "文档没有可读取文本。"})
-        display_name = Path(request.file_name).stem or request.file_name
-        summary = _short_summary(text, f"{display_name} 已完成切块并进入学习知识库。")
-        document = {
-            "id": new_id("doc"),
-            "name": display_name[:80],
-            "file_name": request.file_name,
-            "mime_type": request.mime_type,
-            "size": request.size or len(request.content.encode("utf-8")),
-            "uploaded_at": utc_now().isoformat(),
-            "status": "ready",
-            "chunk_count": len(chunks),
-            "knowledge_count": min(len(chunks), 12),
-            "summary": summary,
-        }
-        workspace.setdefault("documents", []).insert(0, document)
-        workspace["documents"] = workspace["documents"][:12]
-        concepts = _sentence_candidates(text, 8) or [summary]
-        _append_learning_memory(state, document, chunks)
-        _add_document_to_mindmap(workspace, document, concepts)
-        _add_cards_and_exercises(workspace, document, concepts)
-        workspace["current_lesson"] = {
-            "id": f"lesson_{document['id']}",
-            "title": f"精读《{document['name']}》",
-            "subtitle": summary,
-            "duration_minutes": min(60, max(18, len(chunks) * 6)),
-            "cases": min(5, len(concepts)),
-            "practice_count": min(5, len(concepts)),
-        }
-        workspace.setdefault("plan", []).insert(
-            0,
-            {
-                "id": new_id("plan"),
-                "time": "现在",
-                "title": f"精读《{document['name']}》",
-                "detail": f"后端已切成 {len(chunks)} 个片段，先读摘要，再完成新增卡片和课后题。",
-                "status": "next",
-            },
-        )
-        workspace["plan"] = workspace["plan"][:16]
-        workspace["last_summary"] = f"已读取《{document['name']}》：{summary}"
-        workspace["progress_percent"] = min(100, int(workspace.get("progress_percent", 0)) + 2)
-        _upsert_learning_asset(
-            workspace,
-            {
-                "title": f"《{document['name']}》学习包",
-                "type": "document",
-                "meta": f"{len(chunks)} 个切块 · {len(concepts)} 张卡片/练习",
-            },
-        )
-        state["learning_workspace"] = workspace
-        _save_profile_state(config, state)
-        for chunk in chunks[:4]:
-            _ingest_memory(
+        try:
+            parsed = _parse_learning_document_content(config, request)
+            return _store_learning_document(
                 config,
-                request.tenant_id,
-                request.user_id,
-                "education",
-                f"文档《{document['name']}》片段 {chunk['index']}：{chunk['content'][:900]}",
-                {
-                    "category": "learning_document_chunk",
-                    "agent": "learning_agent",
-                    "source": "learning_upload",
-                    "document_id": document["id"],
-                    "chunk_id": chunk["id"],
+                tenant_id=request.tenant_id,
+                user_id=request.user_id,
+                file_name=request.file_name,
+                mime_type=request.mime_type,
+                size=request.size or len(request.content.encode("utf-8")),
+                parsed=parsed,
+                chunk_size=request.chunk_size,
+                overlap=min(request.overlap, request.chunk_size - 1),
+            )
+        except LearningDocumentParseError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message, **exc.details},
+            ) from exc
+
+    if _HAS_MULTIPART:
+
+        @app.post("/v1/learning/documents/upload")
+        async def learning_document_upload(
+            file: UploadFile = File(...),
+            tenant_id: str = Form("personal"),
+            user_id: str = Form("me"),
+            chunk_size: int = Form(900),
+            overlap: int = Form(120),
+        ):
+            data = await file.read()
+            if not data:
+                raise HTTPException(status_code=400, detail={"code": "EMPTY_DOCUMENT", "message": "文档没有内容。"})
+            if len(data) > 25_000_000:
+                raise HTTPException(status_code=413, detail={"code": "DOCUMENT_TOO_LARGE", "message": "单个学习资料暂不超过 25MB。"})
+            try:
+                parsed = _parse_learning_document_bytes(
+                    config,
+                    file_name=file.filename or "learning-document",
+                    data=data,
+                    mime_type=file.content_type or "",
+                )
+                return _store_learning_document(
+                    config,
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    file_name=file.filename or "learning-document",
+                    mime_type=file.content_type or parsed.mime_type,
+                    size=len(data),
+                    parsed=parsed,
+                    chunk_size=max(300, min(2400, int(chunk_size))),
+                    overlap=max(0, min(int(overlap), int(chunk_size) - 1)),
+                )
+            except LearningDocumentParseError as exc:
+                raise HTTPException(
+                    status_code=exc.status_code,
+                    detail={"code": exc.code, "message": exc.message, **exc.details},
+                ) from exc
+
+    else:
+
+        @app.post("/v1/learning/documents/upload")
+        async def learning_document_upload_unavailable():
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "MULTIPART_UNAVAILABLE",
+                    "message": "当前环境缺少 python-multipart，无法接收原始文件上传；请使用 /v1/learning/documents 的 text/base64/data_url JSON 上传。",
+                    "supported_suffixes": SUPPORTED_LEARNING_FILE_HINTS,
                 },
             )
-        return {"workspace": workspace, "document": document, "chunks": chunks}
 
     @app.put("/v1/learning/plan")
     def learning_plan_update(request: LearningPlanUpdateRequest):
