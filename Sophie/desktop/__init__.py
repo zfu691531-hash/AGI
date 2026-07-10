@@ -5,6 +5,7 @@ from Sophie.desktop.contracts import (
     RequestKind,
     RouteDecision,
 )
+from Sophie.desktop.executor import MacOSDesktopExecutor
 from Sophie.desktop.policy import DesktopPermissionPolicy
 from Sophie.desktop.router import SophieRequestRouter
 
@@ -13,6 +14,7 @@ __all__ = [
     "DesktopActionType",
     "DesktopPermissionPolicy",
     "ExecutionResult",
+    "MacOSDesktopExecutor",
     "RequestKind",
     "RouteDecision",
     "SophieRequestRouter",
