@@ -14,8 +14,8 @@ class BaseEnvSettings(BaseSettings):
     """
     自动查找 .env 文件的基类
 
-    所有继承此类的 settings 类都会自动从项目根目录查找 .env 文件。
-    支持自定义 env_prefix 以区分不同模块的环境变量。
+    所有继承此类的 settings 类都会优先从项目根目录加载 .env 文件。
+    如果 .env 不存在，则直接从进程环境变量读取，适配 Docker/K8s 等运行环境。
 
     使用示例：
         class MySettings(BaseEnvSettings):
@@ -29,19 +29,17 @@ class BaseEnvSettings(BaseSettings):
     """
 
     def __init__(self, **kwargs):
+        explicit_env_file = kwargs.pop("_env_file", None)
+        if explicit_env_file:
+            super().__init__(_env_file=explicit_env_file, **kwargs)
+            return
+
         env_file = find_project_root() / ".env"
-        if not env_file.exists():
-            template_file = find_project_root() / ".env.template"
-            if template_file.exists():
-                raise FileNotFoundError(
-                    f"缺少 .env 配置文件，请根据 .env.template 文件创建后启动项目\n"
-                    f"参考模板路径：{template_file}"
-                )
-            else:
-                raise FileNotFoundError(
-                    "缺少 .env 配置文件，请创建 .env 文件后启动项目"
-                )
-        super().__init__(_env_file=env_file, **kwargs)
+        if env_file.exists():
+            super().__init__(_env_file=env_file, **kwargs)
+            return
+
+        super().__init__(**kwargs)
 
     model_config = SettingsConfigDict(
         env_file_encoding="utf-8",

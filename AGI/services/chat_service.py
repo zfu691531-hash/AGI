@@ -1,0 +1,582 @@
+import json
+import logging
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+import re
+from typing import Generator
+
+from AGI.models.db.message import AGIMessage
+from AGI.models.schemas import ChatRequest
+from AGI.providers.provider_factory import create_chat_provider
+from AGI.services.memory_service import AGIMemoryService
+from AGI.services.session_service import AGISessionService
+from AGI.skills.core.base import SkillContext
+from AGI.skills.core.executor import SkillExecutor
+from AGI.skills.core.prompt_composer import SkillPromptComposer
+from AGI.skills.core.router import SkillRouter
+from AGI.skills.defaults import build_default_skill_registry
+from Sophie.services.request_orchestrator import DirectResponse, SophieRequestOrchestrator
+from Sophie.desktop.contracts import ProcessingRoute, RouteDecision
+
+logger = logging.getLogger(__name__)
+AI_UNAVAILABLE_MESSAGE = "抱歉，AI 服务暂时不可用，请检查模型密钥或稍后重试。"
+REALTIME_UNAVAILABLE_MESSAGE = "抱歉，实时信息服务暂时不可用。我不会用本地旧知识代替实时结果，请稍后重试。"
+
+
+class AGIChatService:
+    def __init__(self):
+        self.session_service = AGISessionService()
+        self.memory_service = AGIMemoryService(enable_long_memory=False)
+        self.sophie_orchestrator = SophieRequestOrchestrator()
+        self.skill_registry = build_default_skill_registry()
+        self.skill_router = SkillRouter(self.skill_registry)
+        self.skill_executor = SkillExecutor(self.skill_registry)
+
+    def chat(self, user_id: str, req: ChatRequest) -> dict:
+        started = time.time()
+        session = self.session_service.get_or_create(user_id, req.session_uuid, model_name=req.model_name)
+        user_message = self._save_message(session.session_uuid, user_id, "user", req.message)
+        self.memory_service.save_message_to_short_memory(user_message)
+
+        decision = self.sophie_orchestrator.route(req.message)
+        direct = self.sophie_orchestrator.handle(
+            req.message,
+            user_id,
+            session.session_uuid,
+            decision=decision,
+            latitude=req.latitude,
+            longitude=req.longitude,
+        )
+        if direct is not None:
+            return self._complete_direct_chat(
+                user_id=user_id,
+                session_uuid=session.session_uuid,
+                user_message=user_message,
+                direct=direct,
+                req=req,
+                started=started,
+            )
+
+        chat_provider, fallback_provider = self._providers_for_decision(decision)
+        skill_results = self._execute_skills(
+            user_id,
+            session.session_uuid,
+            user_message.message_uuid,
+            req,
+            is_online_search=decision.requires_online,
+        )
+        skill_context = SkillPromptComposer.format_skill_context(skill_results)
+        sources = self._collect_sources(skill_results)
+        messages, recalled = self.memory_service.build_messages(
+            user_id,
+            session,
+            decision.safe_text,
+            is_online_search=decision.requires_online,
+            online_context=skill_context,
+            include_long_memory=False,
+        )
+        messages = self._prepare_cloud_messages(messages, decision)
+        try:
+            provider_options = self._provider_options(decision, req)
+            if req.is_thinking:
+                answer_parts = []
+                for chunk in chat_provider.stream(
+                    messages,
+                    **provider_options,
+                ):
+                    if isinstance(chunk, dict):
+                        if chunk.get("type") == "content":
+                            answer_parts.append(chunk.get("content", ""))
+                    else:
+                        answer_parts.append(str(chunk))
+                answer = "".join(answer_parts)
+            else:
+                try:
+                    answer = chat_provider.chat(messages, **provider_options)
+                except Exception:
+                    if fallback_provider is None:
+                        raise
+                    chat_provider = fallback_provider
+                    answer = chat_provider.chat(messages, enable_thinking=False, enable_search=False)
+            duration_ms = int((time.time() - started) * 1000)
+            if decision.route is ProcessingRoute.CLOUD_SEARCH:
+                sources = self._resolve_search_sources(answer, req.message, sources)
+            effective_route = self._effective_route(decision, chat_provider)
+            voice_reply = self._synthesize_voice_reply(answer, req)
+            assistant_message = self._save_message(
+                session.session_uuid,
+                user_id,
+                "assistant",
+                answer,
+                model_name=chat_provider.model_name,
+                duration_ms=duration_ms,
+            )
+            self.memory_service.save_message_to_short_memory(assistant_message)
+            return {
+                "session_uuid": session.session_uuid,
+                "answer": answer,
+                "message_uuid": assistant_message.message_uuid,
+                "recalled_memories": recalled,
+                "online_sources": sources,
+                "sources": sources,
+                "skill_runs": [result.to_dict() for result in skill_results],
+                "notes_created": [],
+                "document_refs": [],
+                "voice_reply": voice_reply,
+                "route": effective_route,
+                "provider": self._provider_name(chat_provider),
+                "model": chat_provider.model_name,
+                "duration_ms": duration_ms,
+            }
+        except Exception as exc:
+            logger.error("AGI chat failed: %s", exc, exc_info=True)
+            self._save_message(
+                session.session_uuid,
+                user_id,
+                "assistant",
+                AI_UNAVAILABLE_MESSAGE,
+                status="failed",
+            )
+            raise
+
+    def stream_chat(self, user_id: str, req: ChatRequest) -> Generator[bytes, None, None]:
+        started = time.time()
+        decision = self.sophie_orchestrator.route(req.message)
+        if (
+            decision.needs_location
+            and req.latitude is None
+            and req.longitude is None
+            and not req.location_denied
+        ):
+            yield self._event(
+                "location_required",
+                {
+                    "route": decision.route.value,
+                    "message": "需要使用你本次的位置查询天气。请在 macOS 提示中选择允许。",
+                },
+            )
+            return
+        session = self.session_service.get_or_create(user_id, req.session_uuid, model_name=req.model_name)
+        user_message = self._save_message(session.session_uuid, user_id, "user", req.message)
+        self.memory_service.save_message_to_short_memory(user_message)
+
+        direct = self.sophie_orchestrator.handle(
+            req.message,
+            user_id,
+            session.session_uuid,
+            decision=decision,
+            latitude=req.latitude,
+            longitude=req.longitude,
+        )
+        if direct is not None:
+            yield from self._stream_direct_chat(
+                user_id=user_id,
+                session_uuid=session.session_uuid,
+                direct=direct,
+                req=req,
+                started=started,
+            )
+            return
+
+        chat_provider, fallback_provider = self._providers_for_decision(decision)
+        skill_results = self._execute_skills(
+            user_id,
+            session.session_uuid,
+            user_message.message_uuid,
+            req,
+            is_online_search=decision.requires_online,
+        )
+        skill_context = SkillPromptComposer.format_skill_context(skill_results)
+        sources = self._collect_sources(skill_results)
+        messages, recalled = self.memory_service.build_messages(
+            user_id,
+            session,
+            decision.safe_text,
+            is_online_search=decision.requires_online,
+            online_context=skill_context,
+            include_long_memory=False,
+        )
+        messages = self._prepare_cloud_messages(messages, decision)
+
+        assistant_uuid = uuid.uuid4().hex
+        yield self._event(
+            "message_start",
+            {
+                "session_uuid": session.session_uuid,
+                "message_uuid": assistant_uuid,
+                "recalled_memories": recalled,
+                "online_sources": sources,
+                "sources": sources,
+                "skill_runs": [result.to_dict() for result in skill_results],
+                "notes_created": [],
+                "document_refs": [],
+                "route": decision.route.value,
+                "provider": self._provider_name(chat_provider),
+                "model": chat_provider.model_name,
+            },
+        )
+        answer_parts = []
+        try:
+            provider_options = self._provider_options(decision, req)
+            try:
+                stream = chat_provider.stream(messages, **provider_options)
+                first_chunk = next(iter(stream))
+                stream = self._prepend(first_chunk, stream)
+            except StopIteration:
+                stream = iter(())
+            except Exception:
+                if fallback_provider is None:
+                    raise
+                chat_provider = fallback_provider
+                yield self._event("route", {
+                    "route": ProcessingRoute.LOCAL_FALLBACK.value,
+                    "provider": self._provider_name(chat_provider),
+                    "model": chat_provider.model_name,
+                })
+                stream = chat_provider.stream(messages, enable_thinking=False, enable_search=False)
+            for chunk in stream:
+                if isinstance(chunk, dict):
+                    chunk_type = chunk.get("type", "content")
+                    content = chunk.get("content", "")
+                else:
+                    chunk_type = "content"
+                    content = str(chunk)
+                if chunk_type == "content":
+                    answer_parts.append(content)
+                    self.memory_service.redis_store.set_stream_draft(
+                        user_id,
+                        session.session_uuid,
+                        assistant_uuid,
+                        "".join(answer_parts),
+                    )
+                yield self._event(chunk_type, {"content": content})
+
+            answer = "".join(answer_parts)
+            duration_ms = int((time.time() - started) * 1000)
+            if decision.route is ProcessingRoute.CLOUD_SEARCH:
+                sources = self._resolve_search_sources(answer, req.message, sources)
+            effective_route = self._effective_route(decision, chat_provider)
+            voice_reply = self._synthesize_voice_reply(answer, req)
+            assistant_message = self._save_message(
+                session.session_uuid,
+                user_id,
+                "assistant",
+                answer,
+                message_uuid=assistant_uuid,
+                model_name=chat_provider.model_name,
+                duration_ms=duration_ms,
+            )
+            self.memory_service.save_message_to_short_memory(assistant_message)
+            self.memory_service.redis_store.clear_stream_draft(user_id, session.session_uuid, assistant_uuid)
+            yield self._event("message_end", {
+                "message_uuid": assistant_uuid,
+                "answer": answer,
+                "voice_reply": voice_reply,
+                "sources": sources,
+                "route": effective_route,
+                "provider": self._provider_name(chat_provider),
+                "model": chat_provider.model_name,
+                "duration_ms": duration_ms,
+            })
+        except Exception as exc:
+            logger.error("AGI stream chat failed: %s", exc, exc_info=True)
+            failure_message = REALTIME_UNAVAILABLE_MESSAGE if decision.profile.requires_realtime else AI_UNAVAILABLE_MESSAGE
+            self._save_message(
+                session.session_uuid,
+                user_id,
+                "assistant",
+                failure_message,
+                message_uuid=assistant_uuid,
+                status="failed",
+            )
+            yield self._event("error", {"message": failure_message, "message_uuid": assistant_uuid, "route": decision.route.value})
+
+    @staticmethod
+    def _event(event_type: str, payload: dict) -> bytes:
+        return f"event: {event_type}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+
+    @staticmethod
+    def _providers_for_decision(decision: RouteDecision):
+        if decision.route is ProcessingRoute.CLOUD_SEARCH:
+            return create_chat_provider("qwen"), None
+        if decision.route is ProcessingRoute.CLOUD_REASONING:
+            return create_chat_provider("qwen"), create_chat_provider("local", "qwen3:8b")
+        return create_chat_provider("deepseek"), create_chat_provider("local", "qwen3:8b")
+
+    @staticmethod
+    def _provider_options(decision: RouteDecision, req: ChatRequest) -> dict:
+        if decision.route is ProcessingRoute.CLOUD_SEARCH:
+            return {
+                "enable_thinking": False,
+                "enable_search": True,
+                "search_options": {"forced_search": True},
+            }
+        return {"enable_thinking": req.is_thinking, "enable_search": False}
+
+    @staticmethod
+    def _provider_name(provider) -> str:
+        module = provider.__class__.__module__.lower()
+        name = provider.__class__.__name__.lower()
+        if "deepseek" in name:
+            return "deepseek"
+        if "qwen" in name:
+            return "qwen"
+        if "local" in module or "openai_compatible" in module:
+            return "ollama"
+        return name
+
+    @classmethod
+    def _effective_route(cls, decision: RouteDecision, provider) -> str:
+        return ProcessingRoute.LOCAL_FALLBACK.value if cls._provider_name(provider) == "ollama" else decision.route.value
+
+    @staticmethod
+    def _prepend(first, iterator):
+        yield first
+        yield from iterator
+
+    @staticmethod
+    def _extract_web_sources(answer: str) -> list[dict]:
+        markdown_links = re.findall(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", answer or "")
+        sources = [{"title": title.strip() or url, "url": url, "source_type": "web"} for title, url in markdown_links]
+        seen = {item["url"] for item in sources}
+        for url in re.findall(r"https?://[^\s)\]}>，。]+", answer or ""):
+            if url not in seen:
+                sources.append({"title": url, "url": url, "source_type": "web"})
+                seen.add(url)
+        return sources
+
+    @classmethod
+    def _resolve_search_sources(cls, answer: str, query: str, skill_sources: list[dict]) -> list[dict]:
+        if cls._is_news_like_request(query):
+            verified = [
+                source
+                for source in skill_sources
+                if source.get("source_type") == "news"
+                and source.get("url")
+                and source.get("published_at")
+            ]
+            if not verified:
+                raise RuntimeError("fresh news sources unavailable")
+            return verified
+
+        sources = cls._extract_web_sources(answer)
+        if not sources:
+            raise RuntimeError("cloud search returned no clickable sources")
+        return sources
+
+    @staticmethod
+    def _is_news_like_request(query: str) -> bool:
+        text = (query or "").lower()
+        return any(marker in text for marker in ("新闻", "资讯", "热点", "头条", "更新", "进展", "动态", "发布", "news"))
+
+    @staticmethod
+    def _prepare_cloud_messages(messages: list[dict], decision: RouteDecision) -> list[dict]:
+        if decision.route is not ProcessingRoute.CLOUD_SEARCH:
+            return messages
+        instruction = {
+            "role": "system",
+            "content": (
+                "这是实时搜索请求。必须使用搜索结果回答，并在答案末尾列出每个实际来源的标题和完整 URL。"
+                "如果无法提供至少一个可点击的完整 URL，必须明确回答无法提供实时来源，不得使用旧知识猜测。"
+            ),
+        }
+        if AGIChatService._is_news_like_request(decision.safe_text):
+            instruction["content"] += (
+                "这是新闻类请求，只能基于系统上下文中带发布时间的新闻检索条目陈述新闻事实；"
+                "不得补充条目之外的事件、日期、版本或发布状态。"
+            )
+        return [instruction, *messages]
+
+    def _complete_direct_chat(
+        self,
+        user_id: str,
+        session_uuid: str,
+        user_message: AGIMessage,
+        direct: DirectResponse,
+        req: ChatRequest,
+        started: float,
+    ) -> dict:
+        voice_reply = self._synthesize_voice_reply(direct.answer, req)
+        assistant_message = self._save_message(
+            session_uuid,
+            user_id,
+            "assistant",
+            direct.answer,
+            model_name="sophie-local-action",
+            duration_ms=int((time.time() - started) * 1000),
+        )
+        self.memory_service.save_message_to_short_memory(assistant_message)
+        return {
+            "session_uuid": session_uuid,
+            "answer": direct.answer,
+            "message_uuid": assistant_message.message_uuid,
+            "recalled_memories": [],
+            "online_sources": direct.sources,
+            "sources": direct.sources,
+            "skill_runs": direct.skill_runs,
+            "notes_created": [],
+            "document_refs": [],
+            "voice_reply": voice_reply,
+            "desktop_action": direct.desktop_action,
+            "route": direct.route,
+            "provider": direct.provider,
+            "duration_ms": int((time.time() - started) * 1000),
+        }
+
+    def _stream_direct_chat(
+        self,
+        user_id: str,
+        session_uuid: str,
+        direct: DirectResponse,
+        req: ChatRequest,
+        started: float,
+    ) -> Generator[bytes, None, None]:
+        assistant_uuid = uuid.uuid4().hex
+        yield self._event(
+            "message_start",
+            {
+                "session_uuid": session_uuid,
+                "message_uuid": assistant_uuid,
+                "recalled_memories": [],
+                "online_sources": direct.sources,
+                "sources": direct.sources,
+                "skill_runs": direct.skill_runs,
+                "notes_created": [],
+                "document_refs": [],
+                "desktop_action": direct.desktop_action,
+                "route": direct.route,
+                "provider": direct.provider,
+            },
+        )
+        yield self._event("content", {"content": direct.answer})
+        voice_reply = self._synthesize_voice_reply(direct.answer, req)
+        assistant_message = self._save_message(
+            session_uuid,
+            user_id,
+            "assistant",
+            direct.answer,
+            message_uuid=assistant_uuid,
+            model_name="sophie-local-action",
+            duration_ms=int((time.time() - started) * 1000),
+        )
+        self.memory_service.save_message_to_short_memory(assistant_message)
+        yield self._event(
+            "message_end",
+            {
+                "message_uuid": assistant_uuid,
+                "answer": direct.answer,
+                "voice_reply": voice_reply,
+                "desktop_action": direct.desktop_action,
+                "sources": direct.sources,
+                "route": direct.route,
+                "provider": direct.provider,
+                "duration_ms": int((time.time() - started) * 1000),
+            },
+        )
+
+    def _synthesize_voice_reply(
+        self,
+        answer: str,
+        req: ChatRequest,
+        voice_service=None,
+        output_dir: str = None,
+        speaker=None,
+    ) -> dict | None:
+        if not req.enable_voice_reply or not answer.strip():
+            return None
+
+        if voice_service is None and sys.platform == "darwin":
+            try:
+                (speaker or self._speak_with_macos_say)(answer)
+                return {"status": "success", "provider": "macos-say"}
+            except Exception as exc:
+                return {"status": "failed", "provider": "macos-say", "error_msg": str(exc)}
+
+        if voice_service is None:
+            try:
+                from AGI.api.voice_router import get_voice_service
+
+                voice_service = get_voice_service()
+            except Exception as exc:
+                detail = getattr(exc, "detail", None) or str(exc)
+                return {"status": "unavailable", "error_msg": detail}
+
+        output_dir = output_dir or tempfile.gettempdir()
+        output_path = os.path.join(output_dir, f"agi-voice-{uuid.uuid4().hex}.wav")
+        try:
+            result = voice_service.synthesize(answer, output_path, req.voice)
+        except Exception as exc:
+            return {"status": "failed", "error_msg": str(exc)}
+        result["status"] = "success"
+        return result
+
+    @staticmethod
+    def _speak_with_macos_say(text: str) -> None:
+        subprocess.Popen(
+            ["say", text],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+    def _execute_skills(
+        self,
+        user_id: str,
+        session_uuid: str,
+        message_uuid: str,
+        req: ChatRequest,
+        is_online_search: bool = False,
+    ):
+        context = SkillContext(
+            user_id=user_id,
+            session_uuid=session_uuid,
+            message_uuid=message_uuid,
+            user_input=req.message,
+            model_name=req.model_name,
+            is_online_search=is_online_search,
+        )
+        skill_names = self.skill_router.route(req.message, context=context)
+        return self.skill_executor.execute(skill_names, context)
+
+    @staticmethod
+    def _collect_sources(skill_results) -> list[dict]:
+        sources: list[dict] = []
+        for result in skill_results:
+            sources.extend(source.to_dict() for source in result.sources)
+        return sources
+
+    @staticmethod
+    def _save_message(
+        session_uuid: str,
+        user_id: str,
+        role: str,
+        content: str,
+        message_uuid: str = None,
+        model_name: str = None,
+        duration_ms: int = None,
+        status: str = "success",
+    ) -> AGIMessage:
+        message = AGIMessage(
+            message_uuid=message_uuid,
+            session_uuid=session_uuid,
+            user_id=user_id,
+            role=role,
+            content=content,
+            model_name=model_name,
+            duration_ms=duration_ms,
+            status=status,
+        )
+        message.save()
+        return message
+
+    def _promote_memory(self, user_id: str, session_uuid: str, user_message: AGIMessage, assistant_message: AGIMessage) -> None:
+        self.memory_service.promote_with_extraction(user_id, session_uuid, user_message, assistant_message)
+
+    @staticmethod
+    def _resolve_enable_search(req: ChatRequest, skill_results) -> bool:
+        """Sophie MVP 仅允许天气和新闻 Skill 联网，本地 LLM 不启用模型侧搜索。"""
+        return False

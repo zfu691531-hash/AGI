@@ -5,9 +5,28 @@ from typing import Any
 
 class RequestKind(str, Enum):
     DESKTOP_ACTION = "desktop_action"
+    SYSTEM_STATUS = "system_status"
     WEATHER = "weather"
-    NEWS = "news"
+    REALTIME_SEARCH = "realtime_search"
+    NEWS = "realtime_search"
     CHAT = "chat"
+
+
+class ProcessingRoute(str, Enum):
+    LOCAL_TOOL = "local_tool"
+    WEATHER_TOOL = "weather_tool"
+    CLOUD_FAST = "cloud_fast"
+    CLOUD_REASONING = "cloud_reasoning"
+    CLOUD_SEARCH = "cloud_search"
+    LOCAL_FALLBACK = "local_fallback"
+
+
+@dataclass(frozen=True)
+class TaskProfile:
+    requires_realtime: bool = False
+    requires_reasoning: bool = False
+    sensitive_fields: tuple[str, ...] = ()
+    local_action: bool = False
 
 
 class DesktopActionType(str, Enum):
@@ -35,6 +54,10 @@ class RouteDecision:
     action: DesktopAction | None = None
     location: str | None = None
     requires_online: bool = False
+    route: ProcessingRoute = ProcessingRoute.CLOUD_FAST
+    profile: TaskProfile = TaskProfile()
+    safe_text: str = ""
+    needs_location: bool = False
 
 
 @dataclass(frozen=True)

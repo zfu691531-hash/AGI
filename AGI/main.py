@@ -1,0 +1,84 @@
+import logging
+import queue
+import threading
+from contextlib import asynccontextmanager
+
+import Base.Repository  # noqa: F401 - initialize Base auth database before auth router imports
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from AGI.api import router as agi_router
+from AGI.config import agi_settings, get_agi_allowed_origins
+from AGI.db import init_agi_tables, register_agi_connection
+from AGI.models.vdb import AGIMemoryVector
+from AGI.stores.redis_short_memory import RedisShortMemoryStore
+from Base.Api.authApi import register_auth_router
+from Base.Config.logConfig import setup_logging
+from Sophie.api import router as sophie_router
+
+setup_logging()
+logger = logging.getLogger(__name__)
+
+
+def _check_milvus_collection(timeout_seconds: float) -> None:
+    result_queue: queue.Queue[tuple[bool, str | None]] = queue.Queue(maxsize=1)
+
+    def probe() -> None:
+        try:
+            AGIMemoryVector()
+            result_queue.put_nowait((True, None))
+        except Exception as exc:
+            result_queue.put_nowait((False, str(exc)))
+
+    thread = threading.Thread(target=probe, name="agi-milvus-startup-check", daemon=True)
+    thread.start()
+    thread.join(timeout=timeout_seconds)
+
+    if thread.is_alive():
+        logger.warning(
+            "AGI Milvus startup check timed out after %.1fs; vector recall will degrade",
+            timeout_seconds,
+        )
+        return
+
+    ok, error = result_queue.get_nowait()
+    if ok:
+        logger.info("AGI Milvus collection is available")
+    else:
+        logger.warning("AGI Milvus collection unavailable; vector recall will degrade: %s", error)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    register_agi_connection()
+    init_agi_tables()
+
+    redis_store = RedisShortMemoryStore()
+    if redis_store.enabled:
+        logger.info("AGI Redis short memory is available")
+    else:
+        logger.warning("AGI Redis short memory is unavailable; falling back to MySQL history")
+
+    _check_milvus_collection(agi_settings.dependency_check_timeout_seconds)
+    yield
+
+
+app = FastAPI(title="Sophie Desktop Assistant", version="0.1.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_agi_allowed_origins(),
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+register_auth_router(app)
+app.include_router(agi_router)
+app.include_router(sophie_router)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app=app, host="0.0.0.0", port=8020)

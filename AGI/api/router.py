@@ -1,0 +1,259 @@
+import logging
+import base64
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
+
+from AGI.api.dependencies import get_current_user_id
+from AGI.api.voice_router import router as voice_router
+from AGI.config import agi_settings
+from AGI.models.db.drawing import AGIDrawingOutput
+from AGI.models.db.message import AGIMessage
+from AGI.models.db.skill import AGISkillRun
+from AGI.models.schemas import (
+    ChatRequest,
+    DocumentUploadRequest,
+    DrawingRequest,
+    NoteCreateRequest,
+    ReindexRequest,
+    SessionCreateRequest,
+    TaskCreateRequest,
+    TaskUpdateRequest,
+)
+from AGI.services.chat_service import AGIChatService
+from AGI.services.capability_service import build_capabilities
+from AGI.services.document_service import AGIDocumentService
+from AGI.services.drawing_service import AGIDrawingService
+from AGI.services.memory_service import AGIMemoryService
+from AGI.services.note_service import AGINoteService
+from AGI.services.session_service import AGISessionService
+from AGI.services.task_service import AGITaskService
+from AGI.services.vector_service import AGIVectorService
+from AGI.skills.defaults import build_default_skill_registry
+
+router = APIRouter(prefix="/agi", tags=["Sophie Compatibility"])
+router.include_router(voice_router)
+logger = logging.getLogger(__name__)
+AI_UNAVAILABLE_DETAIL = "AI service is unavailable. Check provider configuration or try again later."
+
+
+@router.get("/health")
+def health():
+    return {"status": "ok", "module": "Sophie", "compatibility_prefix": "/agi"}
+
+
+@router.get("/capabilities")
+def capabilities(user_id: str = Depends(get_current_user_id)):
+    return {"data": build_capabilities()}
+
+
+@router.get("/skills")
+def list_skills(user_id: str = Depends(get_current_user_id)):
+    return {"data": build_default_skill_registry().list_metadata()}
+
+
+@router.get("/skills/runs")
+def list_skill_runs(
+    session_uuid: str,
+    user_id: str = Depends(get_current_user_id),
+    limit: int = Query(100, ge=1, le=300),
+    offset: int = Query(0, ge=0),
+):
+    runs = AGISkillRun.list_by_session(user_id=user_id, session_uuid=session_uuid, limit=limit, offset=offset)
+    return {"data": [run.to_public_dict() for run in runs]}
+
+
+@router.post("/documents/upload")
+def upload_document(req: DocumentUploadRequest, user_id: str = Depends(get_current_user_id)):
+    if req.content_base64:
+        try:
+            content = base64.b64decode(req.content_base64)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid base64 document content") from exc
+    elif req.text is not None:
+        content = req.text.encode("utf-8")
+    else:
+        raise HTTPException(status_code=400, detail="Document content is required")
+
+    try:
+        data = AGIDocumentService().ingest(
+            user_id=user_id,
+            filename=req.filename,
+            content=content,
+            session_uuid=req.session_uuid,
+            title=req.title,
+        )
+        return {"data": data}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/documents")
+def list_documents(
+    user_id: str = Depends(get_current_user_id),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    return {"data": AGIDocumentService().list_documents(user_id=user_id, limit=limit, offset=offset)}
+
+
+@router.get("/documents/{document_uuid}/chunks")
+def list_document_chunks(
+    document_uuid: str,
+    user_id: str = Depends(get_current_user_id),
+    limit: int = Query(200, ge=1, le=500),
+):
+    return {"data": AGIDocumentService().list_chunks(user_id=user_id, document_uuid=document_uuid, limit=limit)}
+
+
+@router.post("/notes")
+def create_note(req: NoteCreateRequest, user_id: str = Depends(get_current_user_id)):
+    return {
+        "data": AGINoteService().create_note(
+            user_id=user_id,
+            title=req.title,
+            content=req.content,
+            session_uuid=req.session_uuid,
+            message_uuid=req.message_uuid,
+            source_type="manual",
+        )
+    }
+
+
+@router.get("/notes")
+def list_notes(
+    user_id: str = Depends(get_current_user_id),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    return {"data": AGINoteService().list_notes(user_id=user_id, limit=limit, offset=offset)}
+
+
+@router.post("/tasks")
+def create_task(req: TaskCreateRequest, user_id: str = Depends(get_current_user_id)):
+    return {
+        "data": AGITaskService().create_task(
+            user_id=user_id,
+            title=req.title,
+            session_uuid=req.session_uuid,
+            source_text=req.source_text,
+        )
+    }
+
+
+@router.get("/tasks")
+def list_tasks(
+    user_id: str = Depends(get_current_user_id),
+    status: str = Query(None, pattern="^(open|done)$"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    return {"data": AGITaskService().list_tasks(user_id=user_id, status=status, limit=limit, offset=offset)}
+
+
+@router.patch("/tasks/{task_uuid}")
+def update_task(task_uuid: str, req: TaskUpdateRequest, user_id: str = Depends(get_current_user_id)):
+    data = AGITaskService().update_status(user_id=user_id, task_uuid=task_uuid, status=req.status)
+    if not data:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return {"data": data}
+
+
+@router.post("/sessions")
+def create_session(req: SessionCreateRequest, user_id: str = Depends(get_current_user_id)):
+    session = AGISessionService().get_or_create(user_id=user_id, title=req.title, model_name=req.model_name)
+    return {"data": session.to_dict()}
+
+
+@router.get("/sessions")
+def list_sessions(
+    user_id: str = Depends(get_current_user_id),
+    limit: int = Query(30, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    sessions = AGISessionService().list_sessions(user_id=user_id, limit=limit, offset=offset)
+    return {"data": [item.to_dict() for item in sessions]}
+
+
+@router.get("/sessions/{session_uuid}/messages")
+def list_messages(
+    session_uuid: str,
+    user_id: str = Depends(get_current_user_id),
+    limit: int = Query(100, ge=1, le=300),
+    offset: int = Query(0, ge=0),
+):
+    messages = AGIMessage.list_by_session(user_id=user_id, session_uuid=session_uuid, limit=limit, offset=offset)
+    return {"data": [item.to_dict() for item in messages]}
+
+
+@router.post("/chat")
+def chat(req: ChatRequest, user_id: str = Depends(get_current_user_id)):
+    try:
+        return {"data": AGIChatService().chat(user_id=user_id, req=req)}
+    except Exception as exc:
+        logger.exception("AGI chat request failed")
+        raise HTTPException(status_code=502, detail=AI_UNAVAILABLE_DETAIL) from exc
+
+
+@router.post("/chat/stream")
+def stream_chat(req: ChatRequest, user_id: str = Depends(get_current_user_id)):
+    generator = AGIChatService().stream_chat(user_id=user_id, req=req)
+    return StreamingResponse(generator, media_type="text/event-stream")
+
+
+@router.post("/drawings")
+def create_drawing(req: DrawingRequest, user_id: str = Depends(get_current_user_id)):
+    if not agi_settings.enable_drawing:
+        raise HTTPException(
+            status_code=503,
+            detail="绘画功能未启用。当前 Qwen Image 调用尚未通过本地验证，需设置 AGI_ENABLE_DRAWING=true 后再开放。",
+        )
+    try:
+        return {"data": AGIDrawingService().create_drawing(user_id=user_id, req=req)}
+    except Exception as exc:
+        logger.exception("AGI drawing request failed")
+        raise HTTPException(status_code=502, detail=AI_UNAVAILABLE_DETAIL) from exc
+
+
+@router.get("/drawings")
+def list_drawings(
+    session_uuid: str = None,
+    user_id: str = Depends(get_current_user_id),
+    limit: int = Query(50, ge=1, le=200),
+):
+    tasks = AGIDrawingService().list_drawings(user_id=user_id, session_uuid=session_uuid, limit=limit)
+    data = []
+    for task in tasks:
+        task_dict = task.to_dict()
+        outputs = AGIDrawingOutput.find_by(task_uuid=task.task_uuid, limit=20, order_by="created_at", order="ASC")
+        task_dict["outputs"] = [item.to_dict() for item in outputs]
+        data.append(task_dict)
+    return {"data": data}
+
+
+@router.post("/memory/reindex")
+def reindex_memory(req: ReindexRequest, user_id: str = Depends(get_current_user_id)):
+    synced = AGIVectorService().reindex_pending(limit=req.limit, user_id=user_id)
+    return {"data": {"synced": synced}}
+
+
+@router.get("/memory/short-term/{session_uuid}")
+def get_short_memory(session_uuid: str, user_id: str = Depends(get_current_user_id)):
+    store = AGIMemoryService().redis_store
+    return {"data": store.get_recent_messages(user_id, session_uuid)}
+
+
+@router.delete("/memory/short-term/{session_uuid}")
+def clear_short_memory(session_uuid: str, user_id: str = Depends(get_current_user_id)):
+    store = AGIMemoryService().redis_store
+    return {"data": {"cleared": store.clear_session(user_id, session_uuid)}}
+
+
+@router.get("/memory/recall")
+def recall_memory(
+    query: str = Query(..., min_length=1),
+    session_uuid: str = None,
+    user_id: str = Depends(get_current_user_id),
+    limit: int = Query(8, ge=1, le=30),
+):
+    return {"data": AGIVectorService().recall(query=query, user_id=user_id, session_uuid=session_uuid, top_k=limit)}

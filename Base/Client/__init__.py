@@ -1,7 +1,6 @@
 from Base.Client.asrClient import asr_client
 from Base.Client.minioClient import async_minio_client, default_minio_client
 from Base.Client.redisClient import redis_client
-from Base.Client.ttsClient import TtsClient
 
 
 def get_asr_client():
@@ -16,6 +15,8 @@ def get_redis_client():
 
 
 def get_tts_client():
+    from Base.Client.ttsClient import TtsClient
+
     return TtsClient()
 
 

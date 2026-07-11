@@ -1,0 +1,317 @@
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from subprocess import CompletedProcess, Popen
+from typing import Callable, Iterable, Protocol
+
+
+OLLAMA_TAGS_URL = "http://127.0.0.1:11434/api/tags"
+BACKEND_HEALTH_URL = "http://127.0.0.1:8020/sophie/health"
+FRONTEND_URL = "http://127.0.0.1:3020/"
+
+
+class StartupError(RuntimeError):
+    """Raised when Sophie cannot reach a user-ready startup state."""
+
+
+def ollama_has_model(payload: dict, model_name: str) -> bool:
+    return any(model.get("name") == model_name for model in payload.get("models", []))
+
+
+def wait_until_ready(
+    check: Callable[[], bool],
+    timeout_seconds: float,
+    interval_seconds: float = 0.25,
+    description: str = "服务",
+    monotonic_values: Iterable[float] | None = None,
+    sleeper: Callable[[float], None] = time.sleep,
+) -> None:
+    clock = iter(monotonic_values) if monotonic_values is not None else None
+
+    def now() -> float:
+        return next(clock) if clock is not None else time.monotonic()
+
+    started = now()
+    while True:
+        if check():
+            return
+        if now() - started >= timeout_seconds:
+            timeout_value = float(timeout_seconds)
+            timeout = int(timeout_value) if timeout_value.is_integer() else timeout_value
+            raise StartupError(f"{description} 在 {timeout} 秒内没有就绪。")
+        sleeper(interval_seconds)
+
+
+def _run_command(command: list[str], cwd: Path) -> CompletedProcess:
+    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False)
+
+
+def _get_json(url: str) -> dict:
+    with urllib.request.urlopen(url, timeout=3) as response:
+        return json.load(response)
+
+
+def _get_text(url: str) -> str:
+    with urllib.request.urlopen(url, timeout=3) as response:
+        return response.read().decode("utf-8")
+
+
+def _spawn(command: list[str], cwd: Path) -> Popen:
+    return subprocess.Popen(command, cwd=cwd)
+
+
+class OwnedProcess(Protocol):
+    def poll(self): ...
+    def terminate(self): ...
+    def wait(self, timeout=None): ...
+    def kill(self): ...
+
+
+class SophieLauncher:
+    def __init__(
+        self,
+        root: Path | None = None,
+        runner: Callable[[list[str], Path], CompletedProcess] = _run_command,
+        which: Callable[[str], str | None] = shutil.which,
+        get_json: Callable[[str], dict] = _get_json,
+        get_text: Callable[[str], str] = _get_text,
+        spawner: Callable[[list[str], Path], OwnedProcess] = _spawn,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        self.root = root or Path(__file__).resolve().parents[1]
+        self.runner = runner
+        self.which = which
+        self.get_json = get_json
+        self.get_text = get_text
+        self.spawner = spawner
+        self.sleep = sleep
+        self.compose_file = self.root / "docker-compose.yml"
+
+    def preflight(self) -> None:
+        self._require_local_assets()
+        docker = self._require_command("docker")
+        self._require_command("ollama")
+        self._require_command("pnpm")
+        self._require_command("node", "缺少 Node.js。请先安装 Node.js 后重试。")
+
+        self._require_success([docker, "info"], "Docker Desktop 尚未运行")
+        self._require_success([docker, "compose", "version"], "Docker Compose 不可用")
+        self._require_success(
+            [docker, "compose", "-f", str(self.compose_file), "up", "-d", "mysql"],
+            "MySQL 容器启动失败",
+        )
+
+        wait_until_ready(
+            self._mysql_is_healthy,
+            timeout_seconds=60,
+            interval_seconds=1,
+            description="MySQL",
+            sleeper=self.sleep,
+        )
+
+        try:
+            payload = self.get_json(OLLAMA_TAGS_URL)
+        except Exception as exc:
+            raise StartupError("Ollama 尚未运行。请先打开 Ollama App。") from exc
+        if not ollama_has_model(payload, "qwen3:8b"):
+            raise StartupError("缺少本地模型 qwen3:8b。请先运行：ollama pull qwen3:8b")
+
+    def ensure_application_ready(self) -> list[OwnedProcess]:
+        owned: list[OwnedProcess] = []
+        try:
+            if not self._url_is_ready(BACKEND_HEALTH_URL):
+                backend = self.spawner(
+                    [
+                        str(self.root / ".venv/bin/python"),
+                        "-m",
+                        "uvicorn",
+                        "AGI.main:app",
+                        "--host",
+                        "127.0.0.1",
+                        "--port",
+                        "8020",
+                    ],
+                    self.root,
+                )
+                owned.append(backend)
+                self._wait_for_url(BACKEND_HEALTH_URL, backend, "Sophie 后端")
+
+            if not self._url_is_ready(FRONTEND_URL):
+                frontend = self.spawner(
+                    [
+                        self._require_command("pnpm"),
+                        "dev",
+                        "--host",
+                        "127.0.0.1",
+                        "--port",
+                        "3020",
+                    ],
+                    self.root / "AGI/frontend/react",
+                )
+                owned.append(frontend)
+                self._wait_for_url(FRONTEND_URL, frontend, "Sophie 前端")
+        except Exception:
+            self.stop_owned_processes(owned)
+            raise
+        return owned
+
+    def require_application_ready(self) -> None:
+        missing = []
+        if not self._url_is_ready(BACKEND_HEALTH_URL):
+            missing.append("后端 http://127.0.0.1:8020")
+        if not self._url_is_ready(FRONTEND_URL):
+            missing.append("前端 http://127.0.0.1:3020")
+        if missing:
+            raise StartupError("尚未就绪：" + "、".join(missing))
+
+    def _url_is_ready(self, url: str) -> bool:
+        try:
+            return bool(self.get_text(url))
+        except Exception:
+            return False
+
+    def _wait_for_url(self, url: str, process: OwnedProcess, description: str) -> None:
+        def check() -> bool:
+            exit_code = process.poll()
+            if exit_code is not None:
+                raise StartupError(f"{description}启动进程提前退出，退出码 {exit_code}。")
+            return self._url_is_ready(url)
+
+        wait_until_ready(
+            check,
+            timeout_seconds=90,
+            interval_seconds=0.5,
+            description=description,
+            sleeper=self.sleep,
+        )
+
+    @staticmethod
+    def stop_owned_processes(processes: list[OwnedProcess]) -> None:
+        for process in reversed(processes):
+            if process.poll() is None:
+                process.terminate()
+        for process in reversed(processes):
+            if process.poll() is not None:
+                continue
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+    def _require_local_assets(self) -> None:
+        required = {
+            self.root / ".venv/bin/python": "缺少项目虚拟环境 .venv",
+            self.root / "AGI/frontend/react/node_modules": "缺少前端依赖，请先在 AGI/frontend/react 运行 pnpm install",
+            self.compose_file: "缺少 docker-compose.yml",
+        }
+        for path, message in required.items():
+            if not path.exists():
+                raise StartupError(message)
+
+    def _require_command(self, name: str, missing_message: str | None = None) -> str:
+        path = self.which(name)
+        if not path:
+            raise StartupError(missing_message or f"缺少命令 {name}，请先安装后重试。")
+        return path
+
+    def _require_success(self, command: list[str], message: str) -> CompletedProcess:
+        result = self.runner(command, self.root)
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout).strip()
+            raise StartupError(f"{message}：{detail}" if detail else message)
+        return result
+
+    def _mysql_is_healthy(self) -> bool:
+        docker = self._require_command("docker")
+        result = self.runner(
+            [docker, "compose", "-f", str(self.compose_file), "ps", "--format", "json", "mysql"],
+            self.root,
+        )
+        if result.returncode != 0:
+            return False
+        for record in self._parse_compose_records(result.stdout):
+            if record.get("Service") == "mysql":
+                return record.get("State") == "running" and record.get("Health") == "healthy"
+        return False
+
+    @staticmethod
+    def _parse_compose_records(output: str) -> list[dict]:
+        stripped = output.strip()
+        if not stripped:
+            return []
+        try:
+            value = json.loads(stripped)
+            return value if isinstance(value, list) else [value]
+        except json.JSONDecodeError:
+            records = []
+            for line in stripped.splitlines():
+                try:
+                    records.append(json.loads(line))
+                except json.JSONDecodeError:
+                    return []
+            return records
+
+
+def run(
+    check_only: bool = False,
+    launcher: SophieLauncher | None = None,
+    output: Callable[[str], None] = print,
+) -> list[OwnedProcess]:
+    active_launcher = launcher or SophieLauncher()
+    output("正在准备 Sophie 最小文字环境…")
+    active_launcher.preflight()
+    output("MySQL：就绪")
+    output("Ollama qwen3:8b：就绪")
+
+    if check_only:
+        active_launcher.require_application_ready()
+        owned: list[OwnedProcess] = []
+    else:
+        owned = active_launcher.ensure_application_ready()
+
+    output("Sophie 后端：就绪")
+    output("Sophie 前端：就绪")
+    output(f"Sophie 页面：{FRONTEND_URL.rstrip('/')}")
+    return owned
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="启动 Sophie 阶段 2 最小文字闭环")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="准备最小依赖并检查已经运行的前后端，不启动新的应用进程",
+    )
+    args = parser.parse_args(argv)
+    launcher = SophieLauncher()
+    owned: list[OwnedProcess] = []
+    try:
+        owned = run(check_only=args.check, launcher=launcher)
+        if not owned:
+            return 0
+        print("按 Ctrl-C 停止本次启动器创建的 Sophie 前后端进程。")
+        while True:
+            for process in owned:
+                exit_code = process.poll()
+                if exit_code is not None:
+                    raise StartupError(f"Sophie 子进程意外退出，退出码 {exit_code}。")
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("\n正在停止 Sophie…")
+        return 0
+    except StartupError as exc:
+        print(f"启动失败：{exc}", file=sys.stderr)
+        return 1
+    finally:
+        launcher.stop_owned_processes(owned)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

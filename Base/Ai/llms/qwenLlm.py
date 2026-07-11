@@ -1,4 +1,5 @@
 import logging
+from contextvars import ContextVar
 from typing import Any, Dict, Optional, Generator, List
 
 from Base.Ai.base import SystemMessages, UserMessages
@@ -11,6 +12,7 @@ from Base.RicUtils.decoratorUtils import timing_log
 from Base.RicUtils.redisUtils import cache_with_params
 
 logger = logging.getLogger(__name__)
+_qwen_enable_thinking: ContextVar[bool] = ContextVar("qwen_enable_thinking", default=False)
 
 
 # noinspection PyTypeChecker
@@ -200,20 +202,22 @@ class QwenLlm(BaseLlm):
     def _prepare_params(self, **kwargs: Any) -> Dict[str, Any]:
         kwargs = super()._prepare_params(**kwargs)
         extra_body = {}
+        enable_thinking = bool(kwargs.get("enable_thinking", False))
+        _qwen_enable_thinking.set(enable_thinking)
         if "enable_thinking" in kwargs:
-            enable_thinking = kwargs.get("enable_thinking", False)
             if enable_thinking:
                 kwargs['stream'] = True
             extra_body = {
                 "enable_thinking": enable_thinking
             }
-            # 保存到 default_params 中，供后续使用
-            self.default_params['enable_thinking'] = enable_thinking
             del kwargs["enable_thinking"]
 
         if "enable_search" in kwargs:
             extra_body['enable_search'] = kwargs.get("enable_search", False)
             del kwargs["enable_search"]
+
+        if "search_options" in kwargs:
+            extra_body["search_options"] = kwargs.pop("search_options")
 
         if extra_body:
             return {**kwargs, "extra_body": extra_body}
@@ -263,7 +267,7 @@ class QwenLlm(BaseLlm):
             - 普通模式：文本片段（字符串）
             - 思考模式：字典 {"type": "reasoning"/"content", "content": "..."}
         """
-        enable_thinking = self.default_params.get('enable_thinking', False)
+        enable_thinking = _qwen_enable_thinking.get(False)
 
         if enable_thinking:
             # 思考模式：返回带类型的字典
@@ -284,7 +288,7 @@ class QwenLlm(BaseLlm):
             - 普通模式：文本片段（字符串）
             - 思考模式：字典 {"type": "reasoning"/"content", "content": "..."}
         """
-        enable_thinking = self.default_params.get('enable_thinking', False)
+        enable_thinking = _qwen_enable_thinking.get(False)
 
         if enable_thinking:
             # 思考模式：返回带类型的字典

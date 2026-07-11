@@ -13,6 +13,11 @@ __pycache__/
 dist/
 build/
 
+# Node / frontend
+node_modules/
+.pnpm-store/
+*.tsbuildinfo
+
 # 虚拟环境（千万不要提交！）
 venv/
 ENV/
@@ -50,6 +55,8 @@ virtualenv/
 *.xlsx
 *.xls
 *.json
+!AGI/frontend/react/package.json
+!AGI/frontend/react/tsconfig.json
 *.pkl
 *.pickle
 *.parquet

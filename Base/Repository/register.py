@@ -31,7 +31,7 @@ def register_default_connection():
 def register_base_module_connection():
     """注册基础模块数据库连接，如果连接失败则记录日志但不影响程序运行"""
     try:
-        ConnectionManager.register(key='base_module', db_connection=MySQLConnection(
+        connection = MySQLConnection(
             host=settings.mysql.host,
             user=settings.mysql.user,
             password=settings.mysql.password,
@@ -42,10 +42,15 @@ def register_base_module_connection():
             maxcached=10,
             maxconnections=20,
             blocking=False,
-        ))
+        )
+        ConnectionManager.register(key='base_module', db_connection=connection)
+        from Base.Repository.models.moduleDbModel import BaseModuleDBModel
+        BaseModuleDBModel._db_connection = connection
         logger.info(f"基础模块数据库连接注册成功 - host: {settings.mysql.host}, port: {settings.mysql.port}, database: {settings.base_module.db_name}, user: {settings.mysql.user}")
+        return connection
     except Exception as e:
         logger.warning(f"注册基础模块数据库连接失败，相关功能将无法持久化：{str(e)}")
+        return None
 
 
 def init_base_module_tables():
