@@ -2,6 +2,7 @@ import hashlib
 import json
 import uuid
 from datetime import datetime, timezone
+from threading import Lock, RLock
 from typing import Protocol
 
 from AGI.agents.schemas import AgentDraft, AgentPublishResult, AgentSummary, AgentTestResult, AgentVersion
@@ -71,7 +72,7 @@ class MySQLAgentStore:
         if row:
             if not row.update(status=draft.status, draft_json=payload):
                 persisted = AGIAgentProfile.find_one_by(agent_id=draft.agent_id)
-                if not persisted or persisted.draft_json != payload:
+                if not persisted or persisted.draft_json != payload or persisted.status != draft.status:
                     raise RuntimeError("agent_draft_write_failed")
         elif AGIAgentProfile(agent_id=draft.agent_id, status=draft.status, draft_json=payload).save() < 0:
             raise RuntimeError("agent_draft_write_failed")
@@ -118,6 +119,8 @@ class MySQLAgentStore:
                         "UPDATE agi_agent_profiles SET status='published', current_version_id=%s WHERE agent_id=%s",
                         (version.version_id, version.agent_id),
                     )
+                    if cur.rowcount != 1:
+                        raise RuntimeError("agent_profile_update_failed")
                 conn.commit()
             except Exception:
                 conn.rollback()
@@ -139,34 +142,54 @@ class AgentService:
     def __init__(self, store: AgentStore, runtime):
         self.store = store
         self.runtime = runtime
+        self._agent_locks: dict[str, RLock] = {}
+        self._agent_locks_guard = Lock()
 
     def create_draft(self, name: str, agent_id: str | None = None) -> AgentDraft:
         draft = AgentDraft(
             agent_id=agent_id or f"agent-{uuid.uuid4().hex[:12]}", name=name.strip(),
             personality={"instructions": "请清晰、准确地帮助用户。"}, test_cases=("基础对话",),
         )
-        self.store.save_draft(draft)
+        with self._lock_for(draft.agent_id):
+            self.store.save_draft(draft)
         return draft
 
     def save_draft(self, draft: AgentDraft) -> AgentDraft:
-        self.store.save_draft(draft)
+        with self._lock_for(draft.agent_id):
+            self.store.save_draft(draft)
         return draft
 
     def test_draft(self, agent_id: str) -> AgentTestResult:
+        with self._lock_for(agent_id):
+            return self._test_draft_locked(agent_id)
+
+    def _test_draft_locked(self, agent_id: str) -> AgentTestResult:
         draft = self.store.get_draft(agent_id)
         if draft is None:
             return AgentTestResult(ok=False, errors=({"code": "draft_not_found", "message": "草稿不存在。"},))
         requested = draft.prompt_version_ids + draft.skill_version_ids
         found = self.store.component_version_types(requested)
-        errors = tuple(
+        errors = [
             {"code": "component_version_missing", "message": f"组件固定版本不存在：{version_id}"}
             for version_id in requested if version_id not in found
+        ]
+        errors.extend(
+            {"code": "component_version_type_mismatch", "message": f"组件版本类型错误：{version_id} 应为 prompt"}
+            for version_id in draft.prompt_version_ids if found.get(version_id) not in (None, "prompt")
         )
-        result = AgentTestResult(ok=not errors, errors=errors, checked_component_versions=tuple(found))
+        errors.extend(
+            {"code": "component_version_type_mismatch", "message": f"组件版本类型错误：{version_id} 应为 skill"}
+            for version_id in draft.skill_version_ids if found.get(version_id) not in (None, "skill")
+        )
+        result = AgentTestResult(ok=not errors, errors=tuple(errors), checked_component_versions=tuple(found))
         self.store.save_test_result(agent_id, result, _fingerprint(draft))
         return result
 
     def publish(self, agent_id: str) -> AgentPublishResult:
+        with self._lock_for(agent_id):
+            return self._publish_locked(agent_id)
+
+    def _publish_locked(self, agent_id: str) -> AgentPublishResult:
         draft = self.store.get_draft(agent_id)
         if draft is None:
             return AgentPublishResult(applied=False, error="draft_not_found")
@@ -188,16 +211,17 @@ class AgentService:
         return self._activate(version)
 
     def rollback(self, agent_id: str, version_id: str) -> AgentPublishResult:
-        source = self.store.get_version(version_id)
-        if source is None or source.agent_id != agent_id:
-            return AgentPublishResult(applied=False, error="version_not_found")
-        values = source.model_dump(exclude={"version_id", "version_number", "published_at"})
-        version = AgentVersion(
-            **values, version_id=uuid.uuid4().hex,
-            version_number=len(self.store.versions_for(agent_id)) + 1,
-            published_at=datetime.now(timezone.utc).isoformat(),
-        )
-        return self._activate(version)
+        with self._lock_for(agent_id):
+            source = self.store.get_version(version_id)
+            if source is None or source.agent_id != agent_id:
+                return AgentPublishResult(applied=False, error="version_not_found")
+            values = source.model_dump(exclude={"version_id", "version_number", "published_at"})
+            version = AgentVersion(
+                **values, version_id=uuid.uuid4().hex,
+                version_number=len(self.store.versions_for(agent_id)) + 1,
+                published_at=datetime.now(timezone.utc).isoformat(),
+            )
+            return self._activate(version)
 
     def list_agents(self) -> list[AgentSummary]:
         summaries = []
@@ -228,3 +252,7 @@ class AgentService:
                 self.runtime.load(previous)
             return AgentPublishResult(applied=False, error="agent_commit_failed")
         return AgentPublishResult(applied=True, version=version)
+
+    def _lock_for(self, agent_id: str) -> RLock:
+        with self._agent_locks_guard:
+            return self._agent_locks.setdefault(agent_id, RLock())

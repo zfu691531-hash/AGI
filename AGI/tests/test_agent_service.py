@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from AGI.agents.runtime import AgentRuntime
 from AGI.agents.schemas import AgentDraft, AgentTestResult, AgentVersion
 from AGI.agents.service import AgentService, InMemoryAgentStore, MySQLAgentStore
-from AGI.models.db.agent import AGIAgentProfile, AGIAgentTestRun
+from AGI.models.db.agent import AGIAgentProfile, AGIAgentTestRun, AGIAgentVersion
 
 
 def draft(**changes):
@@ -44,6 +44,17 @@ def test_publish_rejects_missing_or_untested_components():
     assert service.publish("writing-agent").error == "agent_test_required"
     tested = service.test_draft("writing-agent")
     assert tested.errors[0]["code"] == "component_version_missing"
+
+
+def test_draft_rejects_component_versions_of_the_wrong_type():
+    store = InMemoryAgentStore(component_versions={"prompt-v1": "skill", "skill-v1": "prompt"})
+    service = AgentService(store, AgentRuntime())
+    service.save_draft(draft())
+    tested = service.test_draft("writing-agent")
+    assert [error["code"] for error in tested.errors] == [
+        "component_version_type_mismatch",
+        "component_version_type_mismatch",
+    ]
 
 
 def test_publish_requires_passing_test_for_unchanged_draft():
@@ -126,6 +137,109 @@ def test_mysql_drafts_use_profile_lifecycle_status(monkeypatch):
     row = SimpleNamespace(draft_json=draft().model_dump_json(), status="published")
     monkeypatch.setattr(AGIAgentProfile, "get_all", lambda **kwargs: [row])
     assert MySQLAgentStore().list_drafts()[0].status == "published"
+
+
+def test_mysql_save_draft_fallback_checks_authoritative_status(monkeypatch):
+    item = draft()
+    stale = SimpleNamespace(draft_json=item.model_dump_json(), status="published")
+    row = SimpleNamespace(update=lambda **kwargs: False)
+    calls = iter((row, stale))
+    monkeypatch.setattr(AGIAgentProfile, "find_one_by", lambda **kwargs: next(calls))
+    try:
+        MySQLAgentStore().save_draft(item)
+    except RuntimeError as exc:
+        assert str(exc) == "agent_draft_write_failed"
+    else:
+        raise AssertionError("stale profile status was accepted")
+
+
+def test_mysql_apply_version_rolls_back_when_profile_update_matches_no_row(monkeypatch):
+    class Cursor:
+        rowcount = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, params):
+            if sql.startswith("UPDATE"):
+                self.rowcount = 0
+
+    class Connection:
+        def __init__(self):
+            self.committed = False
+            self.rolled_back = False
+
+        def cursor(self):
+            return Cursor()
+
+        def commit(self):
+            self.committed = True
+
+        def rollback(self):
+            self.rolled_back = True
+
+    class Transaction:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __enter__(self):
+            return self.connection
+
+        def __exit__(self, *args):
+            return False
+
+    connection = Connection()
+    db = SimpleNamespace(get_connection_for_transaction=lambda: Transaction(connection))
+    monkeypatch.setattr(AGIAgentVersion, "get_db_connection", lambda: db)
+    version = AgentVersion(
+        **draft(status="published").model_dump(), version_id="v1", version_number=1,
+        component_versions={"prompt-v1": "prompt-v1", "skill-v1": "skill-v1"}, published_at="now",
+    )
+    try:
+        MySQLAgentStore().apply_version(version)
+    except RuntimeError as exc:
+        assert str(exc) == "agent_profile_update_failed"
+    else:
+        raise AssertionError("zero-row profile update was committed")
+    assert connection.rolled_back is True
+    assert connection.committed is False
+
+
+def test_concurrent_publish_failure_cannot_remove_later_success():
+    class CoordinatedStore(InMemoryAgentStore):
+        def __init__(self):
+            super().__init__({"prompt-v1": "prompt", "skill-v1": "skill"})
+            self.first_apply_started = threading.Event()
+            self.release_first_apply = threading.Event()
+            self.apply_count = 0
+
+        def apply_version(self, version):
+            self.apply_count += 1
+            if self.apply_count == 1:
+                self.first_apply_started.set()
+                self.release_first_apply.wait(timeout=2)
+                raise RuntimeError("first commit failed")
+            super().apply_version(version)
+
+    store = CoordinatedStore()
+    runtime = AgentRuntime()
+    service = AgentService(store, runtime)
+    service.save_draft(draft())
+    service.test_draft("writing-agent")
+    results = []
+    first = threading.Thread(target=lambda: results.append(service.publish("writing-agent")))
+    second = threading.Thread(target=lambda: results.append(service.publish("writing-agent")))
+    first.start()
+    assert store.first_apply_started.wait(timeout=1)
+    second.start()
+    store.release_first_apply.set()
+    first.join()
+    second.join()
+    assert sorted(result.applied for result in results) == [False, True]
+    assert runtime.pin("writing-agent").version_id == store.versions_for("writing-agent")[-1].version_id
 
 
 def test_runtime_pin_returns_deep_copy_during_concurrent_access():

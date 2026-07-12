@@ -1,6 +1,6 @@
 from AGI.registry.schemas import RegistryComponentDraft, RegistrySnapshot
 from AGI.registry.service import InMemoryRegistryStore, RegistryService
-from AGI.models.db.registry import AGIRegistryComponent, AGIRegistrySnapshot, AGIRegistryVersion
+from AGI.models.db.registry import AGIRegistryComponent, AGIRegistrySnapshot, AGIRegistryTestRun, AGIRegistryVersion
 from unittest.mock import patch
 from AGI.registry.service import MySQLRegistryStore
 
@@ -67,3 +67,21 @@ def test_mysql_draft_save_is_idempotent_when_content_is_unchanged():
     row = AGIRegistryComponent(component_id=item.component_id, component_type=item.component_type, origin=item.origin, name=item.name, draft_json=item.model_dump_json())
     with patch.object(AGIRegistryComponent, "find_one_by", side_effect=[row, row]), patch.object(AGIRegistryComponent, "update", return_value=False):
         MySQLRegistryStore().save_draft(item)
+
+
+def test_mysql_test_runs_use_stable_created_at_and_id_order():
+    class Database:
+        def __init__(self):
+            self.sql = ""
+
+        def execute(self, sql, params):
+            self.sql = sql
+            assert params == ("prompt-writing",)
+            return []
+
+    db = Database()
+    with patch.object(AGIRegistryTestRun, "get_db_connection", return_value=db), patch.object(
+        AGIRegistryTestRun, "get_table_name_with_db", return_value="agi_registry_test_runs"
+    ):
+        assert MySQLRegistryStore().test_runs_for("prompt-writing") == []
+    assert "ORDER BY created_at DESC, id DESC LIMIT 20" in db.sql

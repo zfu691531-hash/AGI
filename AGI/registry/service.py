@@ -110,7 +110,13 @@ class MySQLRegistryStore:
             raise RuntimeError("registry_test_run_write_failed")
 
     def test_runs_for(self, component_id: str):
-        rows = AGIRegistryTestRun.find_by(component_id=component_id, order_by="created_at", order="DESC", limit=20)
+        db = AGIRegistryTestRun.get_db_connection()
+        table = AGIRegistryTestRun.get_table_name_with_db()
+        records = db.execute(
+            f"SELECT * FROM {table} WHERE component_id = %s ORDER BY created_at DESC, id DESC LIMIT 20",
+            (component_id,),
+        )
+        rows = [AGIRegistryTestRun(**record) for record in records]
         return [{"test_id": row.test_id, "component_id": row.component_id, "status": row.status, "result": json.loads(row.result_json), "created_at": row.created_at.isoformat() if row.created_at else None} for row in rows]
 
 
