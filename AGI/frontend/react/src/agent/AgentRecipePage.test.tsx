@@ -47,6 +47,20 @@ it('lists published Prompt and Skill versions from Registry candidates', async (
   await waitFor(() => expect(registryApi.listRegistryVersions).toHaveBeenCalledTimes(3));
 });
 
+it('replaces the selected version when choosing a newer version of the same component', async () => {
+  vi.mocked(registryApi.listRegistryVersions).mockImplementation(async id => id === 'user-prompt' ? [
+    { component_id: id, component_type: 'prompt', origin: 'user', name: '用户 Prompt', config: {}, version_id: 'prompt-user-v1', version_number: 1 },
+    { component_id: id, component_type: 'prompt', origin: 'user', name: '用户 Prompt', config: {}, version_id: 'prompt-user-v2', version_number: 2 },
+  ] : []);
+  vi.mocked(agentApi.getAgent).mockResolvedValueOnce({ ...draft, prompt_version_ids: ['prompt-user-v1'], skill_version_ids: [] });
+  render(<AgentRecipePage agentId="writing-agent" onNavigate={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('radio', { name: /用户 Prompt · 版本 2/ }));
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }));
+  await waitFor(() => expect(agentApi.saveAgentDraft).toHaveBeenCalledWith(expect.objectContaining({
+    prompt_version_ids: ['prompt-user-v2'],
+  })));
+});
+
 it('does not publish until the current draft has a passing test', async () => {
   const user = userEvent.setup();
   render(<AgentRecipePage agentId="writing-agent" onNavigate={vi.fn()} />);
@@ -71,7 +85,7 @@ it('disables editing and overlapping actions while testing the current draft', a
   fireEvent.click(await screen.findByRole('button', { name: '运行测试' }));
   await waitFor(() => expect(agentApi.testAgentDraft).toHaveBeenCalledTimes(1));
   expect(screen.getByLabelText('Agent 名称')).toBeDisabled();
-  expect(screen.getByRole('checkbox', { name: /用户 Prompt · 版本 2/ })).toBeDisabled();
+  expect(screen.getByRole('radio', { name: /用户 Prompt · 版本 2/ })).toBeDisabled();
   expect(screen.getByRole('button', { name: '保存草稿' })).toBeDisabled();
   expect(screen.getByRole('button', { name: '运行测试' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: '运行测试' }));

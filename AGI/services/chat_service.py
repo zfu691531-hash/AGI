@@ -198,7 +198,18 @@ class AGIChatService:
             return
         decision = self.sophie_orchestrator.route(req.message)
         if resolved_agent.agent_version and decision.kind.value in ("weather", "desktop_action"):
-            yield self._event("error", {"code": "agent_capability_not_allowed", "message": "agent_capability_not_allowed", **resolved_agent.trace})
+            session = self.session_service.get_or_create(user_id, req.session_uuid, model_name=req.model_name)
+            user_message = self._save_message(session.session_uuid, user_id, "user", req.message)
+            self.memory_service.save_message_to_short_memory(user_message)
+            denied = self._blocked_agent_capability(
+                session.session_uuid, user_id, resolved_agent.trace, registry_trace,
+            )
+            yield self._event("error", {
+                "code": denied["error_code"], "message": denied["answer"],
+                "message_uuid": denied["message_uuid"], "route": denied["route"],
+                "provider": denied["provider"], "model": denied["model"],
+                "registry": denied["registry"], **resolved_agent.trace,
+            })
             return
         if (
             decision.needs_location

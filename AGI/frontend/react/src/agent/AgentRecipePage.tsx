@@ -36,10 +36,11 @@ export function AgentRecipePage({ agentId, onNavigate }: { agentId: string; onNa
     const token = Symbol(action); busyRef.current = token; setBusy(action); return token;
   };
   const finishAction = (token: symbol) => { if (busyRef.current === token) { busyRef.current = null; setBusy(null); } };
-  const toggleCapability = (version: RegistryVersion) => {
+  const selectCapability = (version: RegistryVersion) => {
     const key = version.component_type === 'prompt' ? 'prompt_version_ids' : 'skill_version_ids';
     const selected = draft[key];
-    update({ ...draft, [key]: selected.includes(version.version_id) ? selected.filter(id => id !== version.version_id) : [...selected, version.version_id] });
+    const sameComponentVersions = new Set(capabilities.filter(item => item.component_id === version.component_id).map(item => item.version_id));
+    update({ ...draft, [key]: [...selected.filter(id => !sameComponentVersions.has(id)), version.version_id] });
   };
 
   return <main className="agent-page"><article className="agent-main agent-detail">
@@ -56,7 +57,7 @@ export function AgentRecipePage({ agentId, onNavigate }: { agentId: string; onNa
       <label>回答密度<select disabled={busy !== null} aria-label="回答密度" value={draft.personality.answer_density} onChange={event => update({ ...draft, personality: { ...draft.personality, answer_density: event.target.value as AgentDraft['personality']['answer_density'] } })}><option value="brief">简洁</option><option value="balanced">平衡</option><option value="detailed">详细</option></select></label>
     </section>
     <section><h2>能力</h2><p>只可选择已经发布的 Prompt 与 Skill 版本。</p><div className="agent-capability-picker">
-      {capabilities.map(version => { const ids = version.component_type === 'prompt' ? draft.prompt_version_ids : draft.skill_version_ids; return <label className="agent-card" key={version.version_id}><input disabled={busy !== null} type="checkbox" checked={ids.includes(version.version_id)} onChange={() => toggleCapability(version)} /><strong>{version.name} · 版本 {version.version_number}</strong><span>{version.component_type === 'prompt' ? 'Prompt' : 'Skill'}</span></label>; })}
+      {capabilities.map(version => { const ids = version.component_type === 'prompt' ? draft.prompt_version_ids : draft.skill_version_ids; return <label className="agent-card" key={version.version_id}><input disabled={busy !== null} type="radio" name={`component-${version.component_id}`} checked={ids.includes(version.version_id)} onChange={() => selectCapability(version)} /><strong>{version.name} · 版本 {version.version_number}</strong><span>{version.component_type === 'prompt' ? 'Prompt' : 'Skill'}</span></label>; })}
     </div></section>
     <section><h2>测试与发布</h2><label>测试用例<textarea disabled={busy !== null} aria-label="测试用例" value={draft.test_cases.join('\n')} onChange={event => update({ ...draft, test_cases: event.target.value.split('\n').filter(Boolean) })} /></label>
       <div className="registry-actions"><button type="button" disabled={busy !== null} onClick={async () => { const token = beginAction('save'); if (!token) return; const revision = revisionRef.current; const currentAgent = agentId; try { const saved = await saveAgentDraft(draft); if (agentRef.current !== currentAgent || revisionRef.current !== revision) return; setDraft(saved); setTested(false); setStatus('草稿已保存'); } catch (error) { if (agentRef.current === currentAgent && revisionRef.current === revision) setStatus(`保存失败：${(error as Error).message}`); } finally { finishAction(token); } }}>保存草稿</button>

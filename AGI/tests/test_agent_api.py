@@ -74,6 +74,27 @@ def test_agent_api_rejects_mismatched_ids_and_invalid_component_references():
     assert api.put(f"/agi/agents/{agent['agent_id']}/draft", json=wrong_type).status_code == 422
 
 
+def test_agent_api_returns_422_for_two_versions_of_one_component():
+    from AGI.api.agent_router import get_agent_service, router
+
+    class Store(InMemoryAgentStore):
+        def component_version_details(self, version_ids):
+            return {version_id: ("writing-prompt", "prompt") for version_id in version_ids}
+
+    service = AgentService(Store({"prompt-v1": "prompt", "prompt-v2": "prompt"}), AgentRuntime())
+    app = FastAPI()
+    app.include_router(router, prefix="/agi")
+    app.dependency_overrides[get_sophie_local_user_id] = lambda: "sophie-local-user"
+    app.dependency_overrides[get_agent_service] = lambda: service
+    api = TestClient(app)
+    agent = api.post("/agi/agents", json={"name": "助手"}).json()["data"]
+    response = api.put(f"/agi/agents/{agent['agent_id']}/draft", json={
+        **agent, "prompt_version_ids": ["prompt-v1", "prompt-v2"],
+    })
+    assert response.status_code == 422
+    assert response.json()["detail"] == "component_version_conflict"
+
+
 def test_agent_api_maps_publish_and_rollback_failures_to_409():
     api = client()
     agent = api.post("/agi/agents", json={"name": "助手"}).json()["data"]

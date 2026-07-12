@@ -442,3 +442,20 @@ def test_stream_provider_failure_persists_full_trace_and_emits_stable_code(monke
     assert error["code"] == trace["error_code"] == "cloud_provider_unavailable"
     for key in ("agent_version_id", "registry", "route", "provider", "model"):
         assert error[key] == trace[key]
+
+
+def test_stream_agent_capability_denial_persists_user_and_failed_assistant(monkeypatch, registry_snapshot, agent_version):
+    service, provider, counting, snapshots, saved = _integrated_service(monkeypatch, registry_snapshot, agent_version)
+    handled = []
+    decision = RouteDecision(kind=RequestKind.WEATHER, route=ProcessingRoute.WEATHER_TOOL, safe_text="天气")
+    service.sophie_orchestrator = SimpleNamespace(route=lambda _: decision, handle=lambda *args, **kwargs: handled.append(True))
+
+    events = _decode_events(list(service.stream_chat("u1", ChatRequest(message="天气", agent_id="writing-agent"))))
+
+    error = next(payload for event, payload in events if event == "error")
+    assert handled == []
+    assert [item["role"] for item in saved] == ["user", "assistant"]
+    trace = saved[-1]["runtime"]
+    assert trace["error_code"] == error["code"] == "agent_capability_not_allowed"
+    for key in ("agent_version_id", "registry", "route", "provider", "model"):
+        assert error[key] == trace[key]

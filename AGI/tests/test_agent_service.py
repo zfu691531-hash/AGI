@@ -9,6 +9,7 @@ from AGI.agents.runtime import AgentRuntime
 from AGI.agents.schemas import AgentDraft, AgentTestResult, AgentVersion
 from AGI.agents.service import AgentService, InMemoryAgentStore, MySQLAgentStore
 from AGI.models.db.agent import AGIAgentProfile, AGIAgentTestRun, AGIAgentVersion
+from AGI.models.db.registry import AGIRegistryVersion
 
 
 def draft(**changes):
@@ -342,3 +343,61 @@ def test_publish_audits_component_id_to_version_id_mapping():
     assert service.publish("writing-agent").version.component_versions == {
         "writing-prompt": "prompt-v1", "news-research": "skill-v1",
     }
+
+
+def test_save_test_and_publish_reject_two_versions_of_the_same_component():
+    class Store(InMemoryAgentStore):
+        def component_version_details(self, version_ids):
+            details = {
+                "prompt-v1": ("writing-prompt", "prompt"),
+                "prompt-v2": ("writing-prompt", "prompt"),
+                "skill-v1": ("news-research", "skill"),
+            }
+            return {item: details[item] for item in version_ids if item in details}
+
+    store = Store({"prompt-v1": "prompt", "prompt-v2": "prompt", "skill-v1": "skill"})
+    service = AgentService(store, AgentRuntime())
+    conflicting = draft(prompt_version_ids=("prompt-v1", "prompt-v2"))
+    with pytest.raises(ValueError, match="component_version_conflict"):
+        service.save_draft(conflicting)
+    store.save_draft(conflicting)
+    tested = service.test_draft("writing-agent")
+    assert tested.errors[0]["code"] == "component_version_conflict"
+    assert service.publish("writing-agent").error == "component_version_conflict"
+
+
+def test_mysql_component_resolver_returns_component_identity(monkeypatch):
+    rows = {
+        "prompt-v1": SimpleNamespace(content_json=json.dumps({"component_id": "writing-prompt", "component_type": "prompt"})),
+        "prompt-v2": SimpleNamespace(content_json=json.dumps({"component_id": "writing-prompt", "component_type": "prompt"})),
+    }
+    monkeypatch.setattr(AGIRegistryVersion, "find_one_by", lambda version_id: rows.get(version_id))
+    assert MySQLAgentStore().component_version_details(("prompt-v1", "prompt-v2")) == {
+        "prompt-v1": ("writing-prompt", "prompt"), "prompt-v2": ("writing-prompt", "prompt"),
+    }
+
+
+def test_list_agents_filters_published_profile_with_wrong_current_version():
+    class Store(InMemoryAgentStore):
+        def current_published_version(self, agent_id):
+            return None
+
+    store = Store()
+    store.save_draft(draft(status="published"))
+    store.versions["writing-agent"] = [AgentVersion(
+        **draft(status="published").model_dump(), version_id="other-v1", version_number=1,
+        component_versions={}, published_at="now",
+    )]
+    assert AgentService(store, AgentRuntime()).list_agents() == []
+
+
+def test_mysql_current_published_version_rejects_version_owned_by_another_agent(monkeypatch):
+    profile = SimpleNamespace(status="published", current_version_id="other-v1")
+    wrong = AgentVersion(
+        **draft(agent_id="other-agent", status="published").model_dump(), version_id="other-v1",
+        version_number=1, component_versions={}, published_at="now",
+    )
+    monkeypatch.setattr(AGIAgentProfile, "find_one_by", lambda **kwargs: profile)
+    store = MySQLAgentStore()
+    monkeypatch.setattr(store, "get_version", lambda version_id: wrong)
+    assert store.current_published_version("writing-agent") is None

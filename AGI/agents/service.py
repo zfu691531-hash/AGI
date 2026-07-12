@@ -37,6 +37,7 @@ class AgentStore(Protocol):
     def apply_version(self, version: AgentVersion) -> None: ...
     def component_version_types(self, version_ids: tuple[str, ...]) -> dict[str, str]: ...
     def component_version_details(self, version_ids: tuple[str, ...]) -> dict[str, tuple[str, str]]: ...
+    def current_published_version(self, agent_id: str) -> AgentVersion | None: ...
 
 
 class InMemoryAgentStore:
@@ -45,6 +46,7 @@ class InMemoryAgentStore:
         self.drafts: dict[str, AgentDraft] = {}
         self.versions: dict[str, list[AgentVersion]] = {}
         self.test_results: dict[str, list[dict]] = {}
+        self.current_version_ids: dict[str, str] = {}
 
     def save_draft(self, draft):
         self.drafts[draft.agent_id] = draft.model_copy(deep=True)
@@ -73,12 +75,17 @@ class InMemoryAgentStore:
         draft = self.drafts.get(version.agent_id)
         if draft:
             self.drafts[version.agent_id] = draft.model_copy(update={"status": "published"}, deep=True)
+        self.current_version_ids[version.agent_id] = version.version_id
 
     def component_version_types(self, version_ids):
         return {version_id: self.component_versions[version_id] for version_id in version_ids if version_id in self.component_versions}
 
     def component_version_details(self, version_ids):
         return {version_id: (version_id, self.component_versions[version_id]) for version_id in version_ids if version_id in self.component_versions}
+
+    def current_published_version(self, agent_id):
+        version_id = self.current_version_ids.get(agent_id)
+        return self.get_version(version_id) if version_id else None
 
 
 class MySQLAgentStore:
@@ -113,6 +120,16 @@ class MySQLAgentStore:
             except Exception as exc:
                 logger.warning("Skipping unrestorable published Agent %s: %s", row.agent_id, exc)
         return versions
+
+    def current_published_version(self, agent_id: str):
+        row = AGIAgentProfile.find_one_by(agent_id=agent_id)
+        if not row or row.status != "published" or not row.current_version_id:
+            return None
+        try:
+            version = self.get_version(row.current_version_id)
+            return version if version is not None and version.agent_id == agent_id else None
+        except Exception:
+            return None
 
     @staticmethod
     def _draft_from_profile(row) -> AgentDraft:
@@ -197,6 +214,8 @@ class AgentService:
 
     def save_draft(self, draft: AgentDraft) -> AgentDraft:
         with self._lock_for(draft.agent_id):
+            if self.component_version_conflict(draft):
+                raise ValueError("component_version_conflict")
             self.store.save_draft(draft)
         return draft
 
@@ -210,10 +229,13 @@ class AgentService:
             return AgentTestResult(ok=False, errors=({"code": "draft_not_found", "message": "草稿不存在。"},))
         requested = draft.prompt_version_ids + draft.skill_version_ids
         found = self.store.component_version_types(requested)
-        errors = [
+        errors = []
+        if self.component_version_conflict(draft):
+            errors.append({"code": "component_version_conflict", "message": "同一组件只能固定一个版本。"})
+        errors.extend([
             {"code": "component_version_missing", "message": f"组件固定版本不存在：{version_id}"}
             for version_id in requested if version_id not in found
-        ]
+        ])
         errors.extend(
             {"code": "component_version_type_mismatch", "message": f"组件版本类型错误：{version_id} 应为 prompt"}
             for version_id in draft.prompt_version_ids if found.get(version_id) not in (None, "prompt")
@@ -234,6 +256,8 @@ class AgentService:
         draft = self.store.get_draft(agent_id)
         if draft is None:
             return AgentPublishResult(applied=False, error="draft_not_found")
+        if self.component_version_conflict(draft):
+            return AgentPublishResult(applied=False, error="component_version_conflict")
         tested = self.store.latest_test_result(agent_id)
         if not tested or not tested.get("result", {}).get("ok") or tested.get("fingerprint") != _fingerprint(draft):
             return AgentPublishResult(applied=False, error="agent_test_required")
@@ -268,12 +292,15 @@ class AgentService:
         summaries = []
         for draft in self.store.list_drafts():
             versions = self.store.versions_for(draft.agent_id)
-            if draft.status == "published" and not versions:
-                continue
+            current = None
+            if draft.status == "published":
+                current = self.store.current_published_version(draft.agent_id)
+                if current is None:
+                    continue
             summaries.append(AgentSummary(
                 agent_id=draft.agent_id, name=draft.name, description=draft.description,
                 avatar=draft.avatar, status=draft.status,
-                current_version_id=versions[-1].version_id if versions else None,
+                current_version_id=current.version_id if current else (versions[-1].version_id if versions else None),
             ))
         return summaries
 
@@ -299,3 +326,17 @@ class AgentService:
     def _lock_for(self, agent_id: str) -> RLock:
         with _AGENT_LOCKS_GUARD:
             return _AGENT_LOCKS.setdefault(agent_id, RLock())
+
+    def component_version_conflict(self, draft: AgentDraft) -> bool:
+        requested = draft.prompt_version_ids + draft.skill_version_ids
+        details = self.store.component_version_details(requested)
+        seen: dict[str, str] = {}
+        for version_id in requested:
+            detail = details.get(version_id)
+            if detail is None:
+                continue
+            component_id = detail[0]
+            if component_id in seen and seen[component_id] != version_id:
+                return True
+            seen[component_id] = version_id
+        return False

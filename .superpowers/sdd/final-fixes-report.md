@@ -55,3 +55,16 @@ Result: `24 test files passed`, `125 tests passed`; TypeScript and Vite producti
 - `AGI/tests/test_agent_service.py`, `AGI/tests/test_agent_chat_runtime.py`, `AGI/tests/test_agent_startup.py`
 
 No memory, knowledge, Tool binding, MCP, distributed locking, or other later-phase contract was introduced.
+
+## Final conflict and persistence follow-up (2026-07-13)
+
+- Added a single component-version resolver rule across Agent save, test, and publish. If two distinct version ids resolve to the same `component_id`, save returns HTTP 422, testing records `component_version_conflict`, and publish rejects with the same stable code before checking test freshness. The publish audit mapping can no longer silently collapse duplicate component keys.
+- Changed the Agent capability picker to one radio group per Registry `component_id`. Selecting v2 removes the same component's v1 reference before saving while preserving selections from other components.
+- Made streamed `agent_capability_not_allowed` match synchronous persistence: create/resolve the session, persist the user message, persist a failed assistant message with Agent/Registry/route/provider/model/error code, emit the same trace in SSE, then return without calling weather or desktop execution.
+- Added `current_published_version` to Agent stores. MySQL summaries expose a profile as published only when its `current_version_id` parses and belongs to that Agent, matching startup recovery behavior.
+
+Follow-up RED covered conflicting InMemory/MySQL resolution, API 422, v1-to-v2 UI replacement, streamed denial persistence, and wrong-owner MySQL current versions. Final GREEN verification:
+
+- Backend specified suite: `79 passed in 0.78s`.
+- Frontend: `24 test files passed`, `126 tests passed`.
+- TypeScript and Vite production build succeeded (`1606 modules transformed`).
