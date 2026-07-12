@@ -1,0 +1,20 @@
+import { useEffect, useState } from 'react';
+import { ArrowLeft, CircleAlert, ExternalLink } from 'lucide-react';
+import { getRunRecord } from '../api/client';
+import type { RunRecord } from '../types';
+
+export function RunRecordDetailPage({ messageId, onNavigate }: { messageId: string; onNavigate: (path: string) => void }) {
+  const [record, setRecord] = useState<RunRecord>();
+  const [error, setError] = useState('');
+  useEffect(() => { getRunRecord(messageId).then(setRecord).catch((e) => setError(e instanceof Error ? e.message : '读取运行记录失败')); }, [messageId]);
+  if (error) return <main className="workbench-page"><button className="back-button" onClick={() => onNavigate('/runs')}><ArrowLeft size={16} />运行记录</button><div className="inline-error"><CircleAlert size={18} />{error}</div></main>;
+  if (!record) return <main className="workbench-page"><div className="workbench-empty">正在读取运行详情…</div></main>;
+  const runtime = record.runtime;
+  return <main className="workbench-page run-detail-page"><button className="back-button" onClick={() => onNavigate('/runs')}><ArrowLeft size={16} />运行记录</button><header className="workbench-hero"><div><p className="eyebrow">单次运行</p><h1>{record.status === 'failed' ? '这次运行遇到了问题' : '这次运行已完成'}</h1><p>{runtime.route || '本次未记录路线'} · {record.duration_ms ?? runtime.duration_ms ?? '未记录耗时'}{(record.duration_ms ?? runtime.duration_ms) != null ? ' ms' : ''}</p></div></header>
+    <section className="detail-section"><h2>结果</h2><div className="result-body">{record.content}</div></section>
+    {runtime.sources?.length > 0 && <section className="detail-section"><h2>来源</h2><div className="source-list">{runtime.sources.map((source, index) => source.url ? <a key={`${source.url}-${index}`} href={source.url} target="_blank" rel="noreferrer">{source.title}<ExternalLink size={14} /></a> : <span key={`${source.title}-${index}`}>{source.title}</span>)}</div></section>}
+    <section className="detail-section"><h2>执行步骤</h2>{runtime.steps?.length ? <ol className="step-list">{runtime.steps.map((step, index) => <li key={step.run_uuid || index}><span>{index + 1}</span><div><strong>{step.title || step.skill_name}</strong><p>{step.status || (step.success === false ? '失败' : '完成')}{step.duration_ms != null ? ` · ${step.duration_ms} ms` : ''}</p></div></li>)}</ol> : <p className="muted-copy">本次未记录执行步骤。</p>}</section>
+    {record.status === 'failed' && <section className="detail-section error-section"><h2>错误与修复建议</h2><p>{runtime.error || record.content}</p><p>请检查本机服务与相关组件状态后重试。</p></section>}
+    <details className="advanced-details"><summary>高级信息</summary><dl><div><dt>Trace ID</dt><dd>本次未记录</dd></div><div><dt>Provider</dt><dd>{runtime.provider || '本次未记录'}</dd></div><div><dt>Model</dt><dd>{runtime.model || '本次未记录'}</dd></div><div><dt>Registry 快照</dt><dd>{runtime.registry?.snapshot_id || '本次未记录'}</dd></div></dl>{runtime.registry && <pre>{JSON.stringify({ component_versions: runtime.registry.component_versions, prompt_versions: runtime.registry.prompt_versions }, null, 2)}</pre>}</details>
+  </main>;
+}
