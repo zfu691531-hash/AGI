@@ -9,6 +9,7 @@ describe('AgentCenterPage', () => {
     render(<AgentCenterPage onNavigate={vi.fn()} />);
 
     expect(screen.getByRole('heading', { name: 'Agent 中心' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '我的 Agent' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '阅读 Agent 入门' })).toBeInTheDocument();
     expect(screen.getByText('Prompt')).toBeInTheDocument();
     expect(screen.getByText('MCP')).toBeInTheDocument();

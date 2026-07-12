@@ -1,0 +1,78 @@
+import { useEffect, useState } from 'react';
+
+import { createAgent, listAgents } from './agentApi';
+import type { AgentSummary, AgentStatus } from './agentTypes';
+
+const statusLabels: Record<AgentStatus, string> = {
+  draft: '草稿',
+  published: '已发布',
+  archived: '已归档',
+};
+
+export function AgentRecipeList({ onNavigate }: { onNavigate: (pathname: string) => void }) {
+  const [agents, setAgents] = useState<AgentSummary[]>([]);
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState('');
+  const [status, setStatus] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    listAgents()
+      .then((items) => { if (active) setAgents(items); })
+      .catch((error: Error) => { if (active) setStatus(`加载失败：${error.message}`); });
+    return () => { active = false; };
+  }, []);
+
+  async function handleCreate() {
+    try {
+      const created = await createAgent(name.trim());
+      onNavigate(`/agent/agents/${encodeURIComponent(created.agent_id)}`);
+    } catch (error) {
+      setStatus(`创建失败：${(error as Error).message}`);
+    }
+  }
+
+  return (
+    <section className="agent-recipe-list" aria-labelledby="agent-recipe-list-title">
+      <div className="registry-collection-heading">
+        <div>
+          <h2 id="agent-recipe-list-title">我的 Agent</h2>
+          <p style={{ color: 'var(--muted)' }}>从默认 Sophie 开始，或创建自己的 Agent 配方。</p>
+        </div>
+        <button type="button" onClick={() => setCreating((value) => !value)}>新建 Agent</button>
+      </div>
+
+      {creating && (
+        <section className="registry-create">
+          <label>
+            Agent 名称
+            <input aria-label="Agent 名称" value={name} onChange={(event) => setName(event.target.value)} />
+          </label>
+          <button type="button" disabled={!name.trim()} onClick={handleCreate}>创建草稿</button>
+        </section>
+      )}
+
+      {status && <p role="status">{status}</p>}
+      <div className="agent-card-grid">
+        {agents.map((agent) => (
+          <article className="agent-card" key={agent.agent_id}>
+            <div style={{ display: 'flex', alignItems: 'start', justifyContent: 'space-between', gap: '12px' }}>
+              <h3 style={{ margin: 0, fontSize: '18px' }}>{agent.name}</h3>
+              <span className="agent-status">{statusLabels[agent.status]}</span>
+            </div>
+            <p style={{ color: 'var(--muted)', lineHeight: 1.65 }}>{agent.description || '尚未添加说明'}</p>
+            <p style={{ color: 'var(--muted)', fontSize: '12px' }}>{agent.agent_id === 'sophie' ? '系统默认' : '用户创建'}</p>
+            <a
+              href={`/agent/agents/${encodeURIComponent(agent.agent_id)}`}
+              aria-label={`查看 ${agent.name}`}
+              onClick={(event) => {
+                event.preventDefault();
+                onNavigate(`/agent/agents/${encodeURIComponent(agent.agent_id)}`);
+              }}
+            >编辑 Agent</a>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
