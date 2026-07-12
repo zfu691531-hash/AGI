@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from AGI.api.dependencies import get_sophie_local_user_id
+from AGI.api.agent_router import router as agent_router
 from AGI.api.voice_router import router as voice_router
 from AGI.api.registry_router import router as registry_router
 from AGI.api.registry_assistant_router import router as registry_assistant_router
@@ -37,6 +38,7 @@ from AGI.skills.defaults import build_default_skill_registry
 
 router = APIRouter(prefix="/agi", tags=["Sophie Compatibility"])
 router.include_router(voice_router)
+router.include_router(agent_router)
 router.include_router(registry_router)
 router.include_router(registry_assistant_router)
 logger = logging.getLogger(__name__)
