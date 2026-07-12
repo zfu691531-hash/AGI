@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getAgent, publishAgent, saveAgentDraft, testAgentDraft } from './agentApi';
 import type { AgentDraft } from './agentTypes';
 import { listRegistryComponents, listRegistryVersions } from './registryApi';
@@ -9,17 +9,25 @@ export function AgentRecipePage({ agentId, onNavigate }: { agentId: string; onNa
   const [capabilities, setCapabilities] = useState<RegistryVersion[]>([]);
   const [status, setStatus] = useState('');
   const [tested, setTested] = useState(false);
+  const revisionRef = useRef(0);
+  const loadRef = useRef(0);
+  const agentRef = useRef(agentId);
+  agentRef.current = agentId;
 
   useEffect(() => {
-    getAgent(agentId).then(setDraft).catch(error => setStatus(`加载失败：${error.message}`));
+    const request = ++loadRef.current;
+    revisionRef.current = 0;
+    setDraft(null); setCapabilities([]); setTested(false); setStatus('');
+    getAgent(agentId).then(value => { if (loadRef.current === request && agentRef.current === agentId) setDraft(value); }).catch(error => { if (loadRef.current === request && agentRef.current === agentId) setStatus(`加载失败：${error.message}`); });
     listRegistryComponents().then(items => Promise.all(
       items.filter(item => item.component_type === 'prompt' || item.component_type === 'skill')
         .map(item => listRegistryVersions(item.component_id)),
-    )).then(groups => setCapabilities(groups.flat())).catch(error => setStatus(`能力加载失败：${error.message}`));
+    )).then(groups => { if (loadRef.current === request && agentRef.current === agentId) setCapabilities(groups.flat()); }).catch(error => { if (loadRef.current === request && agentRef.current === agentId) setStatus(`能力加载失败：${error.message}`); });
+    return () => { if (loadRef.current === request) loadRef.current += 1; };
   }, [agentId]);
 
-  if (!draft) return <main className="agent-page"><article className="agent-main agent-detail"><h1>Agent 编辑器</h1><p role="status">{status || '正在加载…'}</p></article></main>;
-  const update = (next: AgentDraft) => { setDraft(next); setTested(false); setStatus('草稿已修改，请重新测试'); };
+  if (!draft || draft.agent_id !== agentId) return <main className="agent-page"><article className="agent-main agent-detail"><h1>Agent 编辑器</h1><p role="status">{status || '正在加载…'}</p></article></main>;
+  const update = (next: AgentDraft) => { revisionRef.current += 1; setDraft(next); setTested(false); setStatus('草稿已修改，请重新测试'); };
   const toggleCapability = (version: RegistryVersion) => {
     const key = version.component_type === 'prompt' ? 'prompt_version_ids' : 'skill_version_ids';
     const selected = draft[key];
@@ -43,9 +51,9 @@ export function AgentRecipePage({ agentId, onNavigate }: { agentId: string; onNa
       {capabilities.map(version => { const ids = version.component_type === 'prompt' ? draft.prompt_version_ids : draft.skill_version_ids; return <label className="agent-card" key={version.version_id}><input type="checkbox" checked={ids.includes(version.version_id)} onChange={() => toggleCapability(version)} /><strong>{version.name} · 版本 {version.version_number}</strong><span>{version.component_type === 'prompt' ? 'Prompt' : 'Skill'}</span></label>; })}
     </div></section>
     <section><h2>测试与发布</h2><label>测试用例<textarea aria-label="测试用例" value={draft.test_cases.join('\n')} onChange={event => update({ ...draft, test_cases: event.target.value.split('\n').filter(Boolean) })} /></label>
-      <div className="registry-actions"><button type="button" onClick={async () => { try { const saved = await saveAgentDraft(draft); setDraft(saved); setTested(false); setStatus('草稿已保存'); } catch (error) { setStatus(`保存失败：${(error as Error).message}`); } }}>保存草稿</button>
-        <button type="button" onClick={async () => { try { const saved = await saveAgentDraft(draft); setDraft(saved); const result = await testAgentDraft(agentId); setTested(result.ok); setStatus(result.ok ? '测试通过' : `测试未通过：${result.errors[0]?.message ?? ''}`); } catch (error) { setTested(false); setStatus(`测试未通过：${(error as Error).message}`); } }}>运行测试</button>
-        <button type="button" disabled={!tested} onClick={async () => { try { const result = await publishAgent(agentId); setStatus(result.applied ? 'Agent 已发布' : `发布失败：${result.error ?? ''}`); setTested(false); } catch (error) { setStatus(`发布失败：${(error as Error).message}`); } }}>发布 Agent</button>
+      <div className="registry-actions"><button type="button" onClick={async () => { const revision = revisionRef.current; const currentAgent = agentId; try { const saved = await saveAgentDraft(draft); if (agentRef.current !== currentAgent || revisionRef.current !== revision) return; setDraft(saved); setTested(false); setStatus('草稿已保存'); } catch (error) { if (agentRef.current === currentAgent && revisionRef.current === revision) setStatus(`保存失败：${(error as Error).message}`); } }}>保存草稿</button>
+        <button type="button" onClick={async () => { const revision = revisionRef.current; const currentAgent = agentId; try { const saved = await saveAgentDraft(draft); if (agentRef.current !== currentAgent || revisionRef.current !== revision) return; setDraft(saved); const result = await testAgentDraft(currentAgent); if (agentRef.current !== currentAgent || revisionRef.current !== revision) return; setTested(result.ok); setStatus(result.ok ? '测试通过' : `测试未通过：${result.errors[0]?.message ?? ''}`); } catch (error) { if (agentRef.current === currentAgent && revisionRef.current === revision) { setTested(false); setStatus(`测试未通过：${(error as Error).message}`); } } }}>运行测试</button>
+        <button type="button" disabled={!tested} onClick={async () => { const revision = revisionRef.current; const currentAgent = agentId; try { const result = await publishAgent(currentAgent); if (agentRef.current !== currentAgent || revisionRef.current !== revision) return; setStatus(result.applied ? 'Agent 已发布' : `发布失败：${result.error ?? ''}`); setTested(false); } catch (error) { if (agentRef.current === currentAgent && revisionRef.current === revision) setStatus(`发布失败：${(error as Error).message}`); } }}>发布 Agent</button>
         <button type="button" onClick={() => onNavigate(`/agent/agents/${agentId}/history`)}>历史版本</button></div>
       <p className={`agent-test-result${tested ? ' is-passing' : ''}`} role="status">{status}</p>
     </section>

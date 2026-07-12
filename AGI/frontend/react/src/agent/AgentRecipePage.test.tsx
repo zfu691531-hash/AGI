@@ -16,6 +16,12 @@ const draft = {
   skill_version_ids: ['skill-v1'], test_cases: ['写一段介绍'],
 };
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(next => { resolve = next; });
+  return { promise, resolve };
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(agentApi.getAgent).mockResolvedValue(draft);
@@ -55,5 +61,44 @@ it('invalidates a passing test after the draft is edited', async () => {
   fireEvent.click(await screen.findByRole('button', { name: '运行测试' }));
   expect(await screen.findByRole('button', { name: '发布 Agent' })).toBeEnabled();
   fireEvent.change(screen.getByLabelText('Agent 名称'), { target: { value: '新版写作助手' } });
+  expect(screen.getByRole('button', { name: '发布 Agent' })).toBeDisabled();
+});
+
+it('does not accept a passing test response after the draft changes', async () => {
+  const saving = deferred<typeof draft>();
+  vi.mocked(agentApi.saveAgentDraft).mockReturnValueOnce(saving.promise);
+  render(<AgentRecipePage agentId="writing-agent" onNavigate={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: '运行测试' }));
+  fireEvent.change(screen.getByLabelText('Agent 名称'), { target: { value: '测试期间编辑' } });
+  saving.resolve(draft);
+  await waitFor(() => expect(agentApi.saveAgentDraft).toHaveBeenCalled());
+  expect(agentApi.testAgentDraft).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Agent 名称')).toHaveValue('测试期间编辑');
+  expect(screen.getByRole('button', { name: '发布 Agent' })).toBeDisabled();
+});
+
+it('does not enable publishing when the draft changes during the test request', async () => {
+  const testing = deferred<{ ok: boolean; errors: Array<Record<string, string>>; checked_component_versions: string[] }>();
+  vi.mocked(agentApi.testAgentDraft).mockReturnValueOnce(testing.promise);
+  render(<AgentRecipePage agentId="writing-agent" onNavigate={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: '运行测试' }));
+  await waitFor(() => expect(agentApi.testAgentDraft).toHaveBeenCalled());
+  fireEvent.change(screen.getByLabelText('语气'), { target: { value: '严谨' } });
+  testing.resolve({ ok: true, errors: [], checked_component_versions: [] });
+  await waitFor(() => expect(screen.getByLabelText('语气')).toHaveValue('严谨'));
+  expect(screen.queryByText('测试通过')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '发布 Agent' })).toBeDisabled();
+});
+
+it('ignores delayed responses from the previous agent after agentId changes', async () => {
+  const oldAgent = deferred<typeof draft>();
+  const nextDraft = { ...draft, agent_id: 'agent-b', name: 'Agent B' };
+  vi.mocked(agentApi.getAgent).mockReturnValueOnce(oldAgent.promise).mockResolvedValueOnce(nextDraft);
+  const { rerender } = render(<AgentRecipePage agentId="agent-a" onNavigate={vi.fn()} />);
+  rerender(<AgentRecipePage agentId="agent-b" onNavigate={vi.fn()} />);
+  expect(await screen.findByRole('heading', { name: 'Agent B' })).toBeInTheDocument();
+  oldAgent.resolve({ ...draft, agent_id: 'agent-a', name: 'Agent A' });
+  await waitFor(() => expect(agentApi.getAgent).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole('heading', { name: 'Agent A' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '发布 Agent' })).toBeDisabled();
 });

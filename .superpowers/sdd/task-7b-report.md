@@ -19,3 +19,11 @@
 - Registry version requests are issued concurrently after candidate components are listed.
 - Publishing starts disabled, becomes enabled only after the current saved draft passes, and is invalidated immediately by any edit or save.
 - Rollback does not mutate a historical row; it calls the rollback API and reloads history after the new version is published.
+
+## P1 async race follow-up
+
+- Added revision and active-agent request guards so save/test/publish responses cannot overwrite a newer edit or a newly selected Agent.
+- Agent and capability state reset immediately on `agentId` changes; stale Agent and Registry responses are ignored.
+- Agent history now ignores stale loads, and rollback refresh is verified to render the newly returned version 2.
+- Added deferred-promise coverage for edits during both save and test requests, plus delayed agent/history responses after rerender.
+- `RegistryVersion` has no draft/published status field; the Registry versions endpoint is the published-version contract, so the UI displays only values returned by `listRegistryVersions` and cannot construct a typed draft-version counterexample.
