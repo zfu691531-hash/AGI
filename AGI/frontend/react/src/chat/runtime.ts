@@ -56,9 +56,8 @@ export function formatRouteSummary(runtime?: AnswerRuntime | null): string {
 
 export function formatAgentTrace(runtime?: AnswerRuntime | null): string {
   if (!runtime?.agent_name) return '';
-  if (!runtime.agent_version_id) return runtime.agent_name;
-  const version = runtime.agent_version_number ?? runtime.agent_version_id.match(/(\d+)$/)?.[1] ?? runtime.agent_version_id;
-  return `${runtime.agent_name} · v${version}`;
+  if (runtime.agent_version_number == null) return runtime.agent_name;
+  return `${runtime.agent_name} · v${runtime.agent_version_number}`;
 }
 
 export function repairSuggestion(error?: string, route?: string): string {

@@ -39,6 +39,7 @@ class AgentRequestRuntime:
             "agent_id": version.agent_id,
             "agent_name": version.name,
             "agent_version_id": version.version_id,
+            "agent_version_number": version.version_number,
             "component_versions": version.component_versions,
         }
         return ResolvedAgent(version, prompts, skills, trace)

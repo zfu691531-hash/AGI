@@ -68,7 +68,8 @@ describe('answer runtime reducer', () => {
   });
 
   it('formats the numeric Agent version from trace metadata', () => {
-    expect(formatAgentTrace({ agent_name: '写作助手', agent_version_id: 'agent-version-7', sources: [], steps: [] })).toBe('写作助手 · v7');
+    expect(formatAgentTrace({ agent_name: '写作助手', agent_version_id: 'random-uuid-no-number', agent_version_number: 7, sources: [], steps: [] })).toBe('写作助手 · v7');
+    expect(formatAgentTrace({ agent_name: '写作助手', agent_version_id: 'random-uuid-99', sources: [], steps: [] })).toBe('写作助手');
     expect(formatAgentTrace({ sources: [], steps: [] })).toBe('');
   });
 });

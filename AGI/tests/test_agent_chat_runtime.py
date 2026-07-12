@@ -107,6 +107,7 @@ def test_selected_agent_adds_personality_and_resolves_fixed_components(runtime, 
         "agent_id": "writing-agent",
         "agent_name": "写作 Agent",
         "agent_version_id": "agent-version-1",
+        "agent_version_number": 1,
         "component_versions": {
             "writing-prompt": "prompt-version-1",
             "news_research": "skill-version-1",
@@ -307,7 +308,7 @@ def test_sync_chat_pins_once_and_persists_agent_trace(monkeypatch, registry_snap
     assert "清晰写作" in provider.messages[0]["content"]
     assert provider.messages[1]["content"] == "只输出定稿。"
     expected_trace = {key: response[key] for key in (
-        "agent_id", "agent_name", "agent_version_id", "component_versions",
+        "agent_id", "agent_name", "agent_version_id", "agent_version_number", "component_versions",
     )}
     assert {key: saved[-1]["runtime"][key] for key in expected_trace} == expected_trace
 
@@ -326,7 +327,7 @@ def test_stream_chat_trace_matches_start_end_and_persisted_runtime(monkeypatch, 
     assert "清晰写作" in provider.messages[0]["content"]
     start = next(payload for event, payload in events if event == "message_start")
     end = next(payload for event, payload in events if event == "message_end")
-    for key in ("agent_id", "agent_name", "agent_version_id", "component_versions"):
+    for key in ("agent_id", "agent_name", "agent_version_id", "agent_version_number", "component_versions"):
         assert start[key] == end[key] == saved[-1]["runtime"][key]
 
 

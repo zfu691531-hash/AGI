@@ -195,4 +195,45 @@ describe('focused Sophie app', () => {
     expect(await screen.findByText('请告诉我城市')).toBeInTheDocument();
     expect(api.streamChat).toHaveBeenCalledTimes(2);
   });
+
+  it('keeps default Sophie chat usable when the Agent catalog fails', async () => {
+    agentApi.listAgents.mockRejectedValueOnce(new Error('Agent 列表不可用'));
+    render(<App />);
+    expect(await screen.findByRole('option', { name: '默认 Sophie' })).toBeInTheDocument();
+    const input = screen.getByPlaceholderText('给 Sophie 发送消息');
+    fireEvent.change(input, { target: { value: '继续聊天' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(api.streamChat).toHaveBeenCalledWith(expect.not.objectContaining({ agent_id: expect.anything() }), expect.any(Function)));
+  });
+
+  it('keeps the selected agent on a successful location retry', async () => {
+    api.streamChat
+      .mockImplementationOnce(async (_body, onEvent) => { onEvent('location_required', {}); return { terminalEvent: 'eof' }; })
+      .mockImplementationOnce(async (body, onEvent) => {
+        expect(body).toMatchObject({ agent_id: 'writing-agent', latitude: 31.2, longitude: 121.5 });
+        onEvent('message_end', { answer: '晴天' }); return { terminalEvent: 'message_end' };
+      });
+    Object.defineProperty(navigator, 'geolocation', { value: { getCurrentPosition: (ok: (position: unknown) => void) => ok({ coords: { latitude: 31.2, longitude: 121.5 } }) }, configurable: true });
+    render(<App />);
+    fireEvent.change(await screen.findByRole('combobox', { name: '选择 Agent' }), { target: { value: 'writing-agent' } });
+    fireEvent.change(screen.getByPlaceholderText('给 Sophie 发送消息'), { target: { value: '天气' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByText('晴天')).toBeInTheDocument();
+  });
+
+  it('keeps the selected agent when settings deny location', async () => {
+    api.getSophieSettings.mockResolvedValueOnce({ settings: { location_access: 'deny' }, source: 'persisted', capabilities: {} });
+    api.streamChat
+      .mockImplementationOnce(async (_body, onEvent) => { onEvent('location_required', {}); return { terminalEvent: 'eof' }; })
+      .mockImplementationOnce(async (body, onEvent) => {
+        expect(body).toMatchObject({ agent_id: 'writing-agent', location_denied: true });
+        onEvent('message_end', { answer: '请输入城市' }); return { terminalEvent: 'message_end' };
+      });
+    render(<App />);
+    await waitFor(() => expect(api.getSophieSettings).toHaveBeenCalled());
+    fireEvent.change(await screen.findByRole('combobox', { name: '选择 Agent' }), { target: { value: 'writing-agent' } });
+    fireEvent.change(screen.getByPlaceholderText('给 Sophie 发送消息'), { target: { value: '天气' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByText('请输入城市')).toBeInTheDocument();
+  });
 });
