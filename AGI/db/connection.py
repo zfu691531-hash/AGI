@@ -67,6 +67,7 @@ class AGIBaseDBModel(BaseDBModel):
 
 def init_agi_tables() -> None:
     """Create AGI tables if they do not exist."""
+    from AGI.models.db.agent import AGIAgentProfile, AGIAgentTestRun, AGIAgentVersion
     from AGI.models.db.drawing import AGIDrawingOutput, AGIDrawingTask
     from AGI.models.db.document import AGIDocument, AGIDocumentChunk
     from AGI.models.db.memory import AGIMemoryItem
@@ -92,6 +93,9 @@ def init_agi_tables() -> None:
         AGIRegistryVersion,
         AGIRegistrySnapshot,
         AGIRegistryTestRun,
+        AGIAgentProfile,
+        AGIAgentVersion,
+        AGIAgentTestRun,
         AGISophieSettings,
     ):
         ok = model.create_table()
