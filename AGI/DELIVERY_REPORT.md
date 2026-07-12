@@ -89,10 +89,10 @@
 4. 发布：**人工验证通过**。成功发布 Agent v1。
 5. Agent 聊天：**人工验证通过**。在 `/` 选择“验收写作助手”，发送“请只回答：Agent 验收成功”，收到流式最终回复“Agent 验收成功”；消息显示“验收写作助手 · v1”和 `local_fallback`。
 6. 运行追踪：**人工验证通过**。runs 列表显示该 Agent；run detail 显示 Agent ID、Agent version ID，以及固定的 Prompt/Skill component version IDs（修复 `8eb2325`）。
-7. 发布后编辑草稿仍固定 v1：**仅自动化验证**。本次人工 smoke 未在发布后再次编辑草稿；不可变版本、精确组件版本固定和 published runtime pinning 由 schema/service/chat-runtime 测试覆盖。
-8. 默认 Sophie：**部分人工验证**。已切回默认 Sophie，selector 可用；本次切回后未再发送新消息，因此不声称完成默认 Sophie 的人工聊天回复验证。无 `agent_id` 默认聊天、真实空 API 下默认 Sophie 可选，以及默认 Sophie 隐藏 Agent metadata 均由前后端自动化回归覆盖。
+7. 发布后编辑草稿仍固定 v1：**人工验证通过**。发布 v1 后进入 Agent 编辑页，将描述改为“发布后草稿修改：不应影响 v1”并保存草稿，发布按钮仍为 disabled；回到聊天选择“验收写作助手”，发送“你现在如何联网”，收到完整回复，runtime 摘要为“验收写作助手 · v1 本地回退 · 10366ms”，证明未重新发布的草稿修改没有改变已发布 v1。不可变版本、精确组件版本固定和 published runtime pinning 亦由 schema/service/chat-runtime 自动化测试覆盖。
+8. 默认 Sophie：**人工验证通过**。selector 切回默认 Sophie，发送同一条“你现在如何联网”，收到完整回复并显示执行步骤；runtime 摘要仅为“本地回退 · 8213ms”，没有任何 Agent name/version metadata。无 `agent_id` 默认聊天、真实空 API 下默认 Sophie 可选，以及默认 Sophie 隐藏 Agent metadata 亦由前后端自动化回归覆盖。
 
-人工 smoke 覆盖了创建、配置、测试门禁、发布、Agent 流式聊天和运行详情；步骤 7 的发布后草稿编辑与步骤 8 的切回后实际发送仍以自动化回归作为证据，不将其表述为人工通过。
+人工 smoke 完整覆盖了创建、配置、测试门禁、发布、Agent 流式聊天、运行详情、发布后草稿不影响 v1，以及切回默认 Sophie 后无 Agent metadata 的聊天路径；自动化回归为这些结果提供补充证据。
 
 ### 本期明确不交付
 
