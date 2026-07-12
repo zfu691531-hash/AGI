@@ -85,6 +85,32 @@ Prompt 编辑用途、处理阶段、适用范围、正文、输入变量、输�
 
 复用现有运行记录页，增加 Agent 及版本、请求识别结果、上下文类型、组件及版本、模型路线、失败步骤和修复建议。默认展示摘要，技术细节按需展开。
 
+### 3.6 现有前端复用与视觉一致性
+
+前端采用增量改造，不新建第二套应用壳、导航、路由机制、编辑器风格或设计系统。现有页面与新增能力的对应关系如下：
+
+| 现有实现 | 复用方式 |
+|---|---|
+| `App` | 保留单应用壳、聊天状态和 SSE 消费方式，仅加入 Agent 选择与新增事件处理 |
+| `SophieTopbar` | 保留主导航、品牌和 Runtime 状态，不增加平行导航栏 |
+| `AgentWorkspace` | 继续作为 Agent 区域的路由分发入口，增加 Agent 列表与配方详情路由 |
+| `AgentCenterPage` | 从组件说明总览扩展为 Agent 与组件的统一首页，复用侧栏、卡片和搜索模式 |
+| `ComponentCollectionPage` | 继续承担 Prompt、Skill、Tool、MCP 的目录、创建入口和状态列表 |
+| `RegistryComponentPage` | 复用草稿、测试、发布和历史操作；把通用 JSON 文本区逐步替换为同页结构化字段，不另建编辑站点 |
+| `RegistryHistoryPage` | 复用组件版本、差异和回滚交互，并为 Agent 版本提供相同操作语义 |
+| `SophieStudio` | 保留右侧共创面板，让 Sophie 根据当前 Agent 或组件页面协助修改草稿 |
+| `RunRecordsPage` / `RunRecordDetailPage` | 原位增加 Agent、上下文和组件版本信息，不建立独立 Trace 产品 |
+| `SettingsWorkbench` | 继续管理全局 Sophie 偏好；Agent 特有偏好留在 Agent 配方中，避免重复设置 |
+| `VoiceControls` | 复用语音回复设置；后续新增录音和转写确认时保持同一输入区布局 |
+
+新增组件应优先复用现有 CSS 类和布局模式，包括 `agent-page`、`agent-workspace`、`agent-sidebar`、`agent-main`、`agent-card-grid`、`agent-card`、`registry-actions`、`registry-editor`、`workbench-page` 和现有响应式断点。只有现有语义无法表达时才增加新类。
+
+视觉必须继续使用 `index.css` 的现有设计变量：`--canvas`、`--surface`、`--ink`、`--muted`、`--line`、`--status` 和 `--reading`。新增页面不得引入独立颜色体系、阴影体系、字体、圆角规范或第三方组件库。
+
+交互文案沿用当前规则：系统组件只读且可复制，用户组件按“草稿 → 测试 → 发布 → 历史/回滚”操作；危险动作由 Runtime 确认门控制；未实现能力明确显示状态，不用可点击的空壳控件冒充完成。
+
+视觉一致性验收至少覆盖：桌面和窄屏布局、Topbar 连续性、Agent/组件卡片一致性、表单控件和按钮状态、共创面板在新增页面中的表现，以及加载、空白、失败、草稿、测试通过和已发布状态。
+
 ## 4. 后端数据模型
 
 ### 4.1 Agent 与发布版本
