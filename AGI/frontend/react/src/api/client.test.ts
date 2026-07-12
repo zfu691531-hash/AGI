@@ -55,6 +55,17 @@ describe('Sophie API client', () => {
     expect(onEvent).toHaveBeenCalledWith('message_end', { answer: '完成' });
   });
 
+  it('includes the selected agent in the stream request body', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(streamResponse([
+      'event: message_end\ndata: {"answer":"完成"}\n\n',
+    ]));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await streamChat({ message: 'hi', agent_id: 'writing-agent' }, vi.fn());
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ agent_id: 'writing-agent' });
+  });
+
   it('rejects malformed SSE JSON with a readable message', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse([
       'event: content\ndata: {broken}\n\n',

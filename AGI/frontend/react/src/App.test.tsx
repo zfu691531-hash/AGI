@@ -6,8 +6,10 @@ import App from './App';
 const api = vi.hoisted(() => ({
   listSessions: vi.fn(), createSession: vi.fn(), listMessages: vi.fn(), streamChat: vi.fn(), getSophieSettings: vi.fn(),
 }));
+const agentApi = vi.hoisted(() => ({ listAgents: vi.fn() }));
 
 vi.mock('./api/client', () => api);
+vi.mock('./agent/agentApi', () => agentApi);
 
 describe('focused Sophie app', () => {
   beforeEach(() => {
@@ -23,6 +25,11 @@ describe('focused Sophie app', () => {
       onEvent('message_end', { answer: '你好', route: 'cloud_fast', duration_ms: 10 });
       return { terminalEvent: 'message_end' };
     });
+    agentApi.listAgents.mockReset();
+    agentApi.listAgents.mockResolvedValue([
+      { agent_id: 'writing-agent', name: '写作助手', description: '', avatar: '', status: 'published', current_version_id: 'agent-v1' },
+      { agent_id: 'draft-agent', name: '草稿助手', description: '', avatar: '', status: 'draft', current_version_id: null },
+    ]);
   });
 
   it('navigates to Agent and back to the shared chat shell', async () => {
@@ -152,6 +159,40 @@ describe('focused Sophie app', () => {
 
     expect(await screen.findByText('请告诉我城市')).toBeInTheDocument();
     expect(screen.getAllByText('今天天气怎么样')).toHaveLength(1);
+    expect(api.streamChat).toHaveBeenCalledTimes(2);
+  });
+
+  it('changes the current-session agent without creating a session or resending', async () => {
+    api.listSessions.mockResolvedValueOnce([{ session_uuid: 'existing', title: '已有会话' }]);
+    render(<App />);
+
+    fireEvent.change(await screen.findByRole('combobox', { name: '选择 Agent' }), { target: { value: 'writing-agent' } });
+
+    expect(await screen.findByText('已切换到 写作助手，后续消息使用该 Agent。')).toBeInTheDocument();
+    expect(api.createSession).not.toHaveBeenCalled();
+    expect(api.streamChat).not.toHaveBeenCalled();
+  });
+
+  it('keeps the selected agent on a location retry', async () => {
+    api.streamChat
+      .mockImplementationOnce(async (body, onEvent) => {
+        expect(body.agent_id).toBe('writing-agent');
+        onEvent('location_required', { message: '需要定位' });
+        return { terminalEvent: 'eof' };
+      })
+      .mockImplementationOnce(async (body, onEvent) => {
+        expect(body).toMatchObject({ agent_id: 'writing-agent', location_denied: true });
+        onEvent('message_end', { answer: '请告诉我城市', route: 'weather_tool' });
+        return { terminalEvent: 'message_end' };
+      });
+    Object.defineProperty(navigator, 'geolocation', { value: { getCurrentPosition: (_ok: unknown, denied: (error: Error) => void) => denied(new Error('denied')) }, configurable: true });
+    render(<App />);
+    fireEvent.change(await screen.findByRole('combobox', { name: '选择 Agent' }), { target: { value: 'writing-agent' } });
+    const input = screen.getByPlaceholderText('给 Sophie 发送消息');
+    fireEvent.change(input, { target: { value: '今天天气怎么样' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findByText('请告诉我城市')).toBeInTheDocument();
     expect(api.streamChat).toHaveBeenCalledTimes(2);
   });
 });
