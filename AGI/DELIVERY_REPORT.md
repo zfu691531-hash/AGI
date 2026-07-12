@@ -68,3 +68,32 @@
 - 当前临时后端 venv 未安装 PDF/DOCX 解析依赖；requirements 已列出相关包，正式环境安装后可启用解析。
 - 文档检索 V1 使用 MySQL chunk 的轻量关键词召回，后续可把文档 chunk 同步到 Milvus 做语义检索。
 - 新闻来源依赖配置的 RSS/公开新闻源，可用性取决于本机网络。
+
+## 2026-07-12：Sophie Agent Recipe Phase 1 验证
+
+### 自动化验证证据
+
+- 后端命令：`OPENAI_API_KEY=test .venv/bin/python -m pytest -q AGI/tests/test_repository_hygiene.py AGI/tests/test_agent_schemas.py AGI/tests/test_agent_models.py AGI/tests/test_agent_service.py AGI/tests/test_agent_api.py AGI/tests/test_agent_chat_runtime.py AGI/tests/test_registry_service.py AGI/tests/test_registry_runtime.py AGI/tests/test_chat_provider_selection.py AGI/tests/test_chat_skill_integration.py`
+  - 结果：退出码 0；63 passed in 0.76s；0 failed；无 collection error。
+- 前端命令：`cd AGI/frontend/react && pnpm test --run && pnpm build`
+  - 测试结果：退出码 0；24 个 test files、122 tests 全部通过。
+  - 构建结果：`tsc -b && vite build` 退出码 0；Vite 转换 1606 modules，并成功生成 `dist/` 生产构建。
+
+### 本地用户路径 smoke 边界
+
+按交付说明执行了 `OPENAI_API_KEY=test .venv/bin/python scripts/start_sophie.py`，未使用真实 API key 或外部 provider。启动脚本在创建本任务的 MySQL 容器时失败：Docker 无法绑定 `0.0.0.0:3306`，因为该端口已被其他 Docker 进程占用。前端 `cd AGI/frontend/react && pnpm dev` 成功在 `http://127.0.0.1:3020/` 启动；浏览器打开 `/agent` 后页面显示“本地运行不可用”，Agent 列表显示 `加载失败：Internal Server Error`。因此以下结果严格区分人工观察与自动化覆盖：
+
+1. `/agent` 外壳：**部分人工验证**。桌面浏览器确认既有 Sophie Topbar/主导航、组件分类侧栏、Agent 区域和组件卡片正常渲染；颜色精确对比与真实移动端交互未人工完成。桌面宽度及 `max-width: 760px` 移动侧栏行为由通过的前端 CSS 测试覆盖。
+2. 创建“写作助手”、编辑 personality、选择已发布 Prompt/Skill 并保存：**未人工验证**，因为 Agent API 500；创建/编辑/固定组件引用由通过的 Agent API、service 与前端 Agent recipe 测试覆盖。
+3. 未通过测试前阻止发布：**未人工验证**；`agent_test_required` 的 service/API 自动化测试通过。
+4. 测试、发布 v1、卡片显示已发布：**未人工验证**；create/edit/test/publish API 流程及前端 published-card 状态由自动化测试覆盖。
+5. 在 `/` 选择“写作助手”并收到流式回复：**未人工验证**；没有调用真实 provider。Agent 选择、`agent_id` 传递、流式 trace 与 provider-selection 路径由通过的前后端测试覆盖。
+6. 运行详情显示 Agent ID、Agent version 与 component versions：**未人工验证**；后端持久化 trace 与前端运行记录/详情展示由自动化测试覆盖。
+7. 修改草稿后，已发布聊天仍固定 v1：**未人工验证**；不可变版本、精确组件版本固定和 published runtime pinning 由 schema/service/chat-runtime 测试覆盖。
+8. 切回默认 Sophie 且不显示 Agent metadata：**未人工验证**；无 `agent_id` 默认聊天和默认 Sophie 隐藏 Agent metadata 由前后端测试覆盖。
+
+上述自动化结果不能替代本次被本地 MySQL 端口冲突阻塞的端到端人工 smoke。解决 3306 端口冲突并提供可用的本地 provider 后，仍需重新执行全部八步浏览器路径。
+
+### 本期明确不交付
+
+Memory、Knowledge 上传、Tool/MCP 编辑、自动建议、文档检索和可编辑语音不属于 Sophie Agent Recipe Phase 1 本次交付范围。
