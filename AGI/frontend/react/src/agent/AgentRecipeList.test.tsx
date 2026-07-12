@@ -30,7 +30,7 @@ const writingAgent = {
 
 describe('AgentRecipeList', () => {
   beforeEach(() => {
-    vi.mocked(listAgents).mockResolvedValue([sophie, writingAgent]);
+    vi.mocked(listAgents).mockResolvedValue([writingAgent]);
     vi.mocked(createAgent).mockResolvedValue({
       ...writingAgent,
       personality: { instructions: '', tone: 'balanced', answer_density: 'balanced' },
@@ -46,6 +46,26 @@ describe('AgentRecipeList', () => {
 
     expect(await screen.findByText('默认 Sophie')).toBeInTheDocument();
     expect(await screen.findByText('写作助手')).toBeInTheDocument();
+  });
+
+  it('shows one local default Sophie when the API returns no agents', async () => {
+    const onNavigate = vi.fn();
+    vi.mocked(listAgents).mockResolvedValue([]);
+
+    render(<AgentRecipeList onNavigate={onNavigate} />);
+
+    expect(await screen.findAllByText('默认 Sophie')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('link', { name: '开始对话' }));
+    expect(onNavigate).toHaveBeenCalledWith('/');
+  });
+
+  it('deduplicates Sophie when the API unexpectedly returns the system agent', async () => {
+    vi.mocked(listAgents).mockResolvedValue([sophie, writingAgent]);
+
+    render(<AgentRecipeList onNavigate={vi.fn()} />);
+
+    expect(await screen.findByText('写作助手')).toBeInTheDocument();
+    expect(screen.getAllByText('默认 Sophie')).toHaveLength(1);
   });
 
   it('creates a named agent and navigates to its recipe', async () => {

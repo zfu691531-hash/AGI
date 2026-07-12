@@ -9,8 +9,17 @@ const statusLabels: Record<AgentStatus, string> = {
   archived: '已归档',
 };
 
+const defaultSophie: AgentSummary = {
+  agent_id: 'sophie',
+  name: '默认 Sophie',
+  description: '系统默认通用助手',
+  avatar: 'sparkles',
+  status: 'published',
+  current_version_id: null,
+};
+
 export function AgentRecipeList({ onNavigate }: { onNavigate: (pathname: string) => void }) {
-  const [agents, setAgents] = useState<AgentSummary[]>([]);
+  const [agents, setAgents] = useState<AgentSummary[]>([defaultSophie]);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [status, setStatus] = useState('');
@@ -18,7 +27,7 @@ export function AgentRecipeList({ onNavigate }: { onNavigate: (pathname: string)
   useEffect(() => {
     let active = true;
     listAgents()
-      .then((items) => { if (active) setAgents(items); })
+      .then((items) => { if (active) setAgents([defaultSophie, ...items.filter((item) => item.agent_id !== defaultSophie.agent_id)]); })
       .catch((error: Error) => { if (active) setStatus(`加载失败：${error.message}`); });
     return () => { active = false; };
   }, []);
@@ -61,15 +70,15 @@ export function AgentRecipeList({ onNavigate }: { onNavigate: (pathname: string)
               <span className="agent-status">{statusLabels[agent.status]}</span>
             </div>
             <p style={{ color: 'var(--muted)', lineHeight: 1.65 }}>{agent.description || '尚未添加说明'}</p>
-            <p style={{ color: 'var(--muted)', fontSize: '12px' }}>{agent.agent_id === 'sophie' ? '系统默认' : '用户创建'}</p>
+            <p style={{ color: 'var(--muted)', fontSize: '12px' }}>{agent.agent_id === defaultSophie.agent_id ? '系统默认' : '用户创建'}</p>
             <a
-              href={`/agent/agents/${encodeURIComponent(agent.agent_id)}`}
-              aria-label={`查看 ${agent.name}`}
+              href={agent.agent_id === defaultSophie.agent_id ? '/' : `/agent/agents/${encodeURIComponent(agent.agent_id)}`}
+              aria-label={agent.agent_id === defaultSophie.agent_id ? '开始对话' : `查看 ${agent.name}`}
               onClick={(event) => {
                 event.preventDefault();
-                onNavigate(`/agent/agents/${encodeURIComponent(agent.agent_id)}`);
+                onNavigate(agent.agent_id === defaultSophie.agent_id ? '/' : `/agent/agents/${encodeURIComponent(agent.agent_id)}`);
               }}
-            >编辑 Agent</a>
+            >{agent.agent_id === defaultSophie.agent_id ? '开始对话' : '编辑 Agent'}</a>
           </article>
         ))}
       </div>

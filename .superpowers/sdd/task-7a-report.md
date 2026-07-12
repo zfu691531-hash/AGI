@@ -20,3 +20,11 @@
 - Toggles a compact “新建 Agent” form.
 - Calls `createAgent` with the trimmed name and navigates to `/agent/agents/:agentId` after creation.
 - Reports list/create API failures through an accessible status message.
+
+## Smoke follow-up: default Sophie
+
+- Root cause: the list treated the API response as the complete render model, while the backend legitimately returns only persisted user recipes; the original mock incorrectly included Sophie.
+- The default Sophie card is now always supplied locally and API rows with `agent_id: "sophie"` are discarded to keep it unique.
+- Default Sophie uses “开始对话” and navigates to `/`, avoiding a nonexistent recipe editor.
+- Added regressions for an empty API response and an unexpected API Sophie duplicate.
+- Fresh verification: `pnpm test --run && pnpm build` passed (24 files, 124 tests; production build succeeded).
