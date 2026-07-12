@@ -36,3 +36,4 @@ All test commands used `OPENAI_API_KEY=test .venv/bin/python` and mocked/local t
 - Streaming Agent resolution failures now emit one structured SSE `error` event and end cleanly.
 - Sync and stream integration tests call the real `AGIChatService` methods with provider/store boundaries replaced by local test doubles. They verify one Agent pin and one Registry pin per request, final provider system-message order, and identical Agent trace values across response events and persisted runtime JSON.
 - Sync and stream share `_pin_request_runtime`; `apply_to_messages` no longer accepts an unused Registry snapshot.
+- A second review found obsolete constructor-level Registry pinning that the initial integration fixture bypassed. The fixture now runs normal `AGIChatService()` construction with patched dependencies, and the unused `self.registry_snapshot`/`self.registry_trace` state is removed so the complete sync and stream lifecycle pins the Registry exactly once.

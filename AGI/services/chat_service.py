@@ -41,8 +41,6 @@ class AGIChatService:
         self.skill_router = SkillRouter(self.skill_registry)
         self.skill_executor = SkillExecutor(self.skill_registry)
         self.agent_request_runtime = AgentRequestRuntime(agent_runtime)
-        self.registry_snapshot = registry_runtime.pin_request()
-        self.registry_trace = self._registry_trace(self.registry_snapshot)
 
     def chat(self, user_id: str, req: ChatRequest) -> dict:
         started = time.time()

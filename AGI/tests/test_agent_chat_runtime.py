@@ -254,21 +254,27 @@ def _integrated_service(monkeypatch, registry_snapshot, agent_version):
         lambda: snapshot_pins.append(registry_snapshot) or registry_snapshot,
     )
 
-    service = AGIChatService.__new__(AGIChatService)
-    service.agent_request_runtime = AgentRequestRuntime(counting)
-    service.session_service = SimpleNamespace(
+    session_service = SimpleNamespace(
         get_or_create=lambda *args, **kwargs: SimpleNamespace(session_uuid="s1"),
     )
-    service.memory_service = Memory()
     decision = RouteDecision(
         kind=RequestKind.CHAT,
         route=ProcessingRoute.CLOUD_FAST,
         safe_text="写摘要",
     )
-    service.sophie_orchestrator = SimpleNamespace(
+    orchestrator = SimpleNamespace(
         route=lambda message: decision,
         handle=lambda *args, **kwargs: None,
     )
+    monkeypatch.setattr("AGI.services.chat_service.AGISessionService", lambda: session_service)
+    monkeypatch.setattr(
+        "AGI.services.chat_service.AGIMemoryService",
+        lambda enable_long_memory=False: Memory(),
+    )
+    monkeypatch.setattr("AGI.services.chat_service.SophieRequestOrchestrator", lambda: orchestrator)
+
+    service = AGIChatService()
+    service.agent_request_runtime = AgentRequestRuntime(counting)
     service._providers_for_decision = lambda decision: (provider, None)
     service._execute_skills = lambda *args, **kwargs: []
     service._synthesize_voice_reply = lambda answer, req: None
