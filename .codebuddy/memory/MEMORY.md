@@ -19,3 +19,16 @@
 - 联网仲裁：skill 命中 news_research/webpage_reader 时，Qwen `enable_search` 置 false 避免双跑。
 - FastAPI lifespan 已替换 deprecated `on_event`。
 - 测试：`python -m unittest discover -s AGI/tests` 78 case 全绿（无 DB 也能跑纯单元测试）。
+
+## Git / 远端
+- 原 remote：`https://github.com/ricruan/ric-train.git`（账号 `ricruan`，本机无写权限凭证）。
+- 用户个人仓库：`https://github.com/zfu691531-hash/AGI.git`（账号 `zfu691531-hash`，本机 keychain 凭证可写）。
+- 2026-07-12 已把本地 `education` 分支 force-push 到 `zfu691531-hash/AGI` 的 `education` 分支。
+- `zfu691531-hash/AGI` 的 `main` 分支有保护规则（禁 force-push + 必须 PR），force-push 会被拒；`education` 分支无此限制。
+- `.codebuddy/` 已加入 `.gitignore`（但当时 `git rm --cached` 被用户拒绝，所以**仍在 git 跟踪中**——下次提交前需确认是否真的要移除跟踪）。
+- `.env` 在 `.gitignore` 中，从未被跟踪；`.venv/`、`node_modules/`、`__pycache__/`、`docs/` 也都已忽略。
+
+## 网络
+- github.com 的 443 端口直连超时（被阻断），ping 通但 HTTPS 连不上。
+- 系统代理（scutil）：`127.0.0.1:7897`（HTTP/HTTPS/SOCKS 同端口）。
+- git push 必须带 `-c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897` 才能成功。

@@ -181,3 +181,6 @@ tfevents*
 # 如果有大文件，推荐使用 Git LFS，而不是直接忽略
 
 *.pyc
+
+# CodeBuddy 项目数据（本地工作记忆，不应推送）
+.codebuddy/

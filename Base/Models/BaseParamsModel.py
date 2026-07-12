@@ -182,24 +182,3 @@ class BaseParamsModel(BaseModuleDBModel):
         cls._cached_get_param_by_code.cache_clear()
         cls._cached_get_params_by_parent_code.cache_clear()
         print("✓ 参数查询缓存已清除")
-
-
-if __name__ == '__main__':
-
-
-    print("\n=== 测试查询函数 ===")
-
-    # 测试 get_param_by_code
-    print("\n1. 测试 get_param_by_code:")
-    param = BaseParamsModel.get_param_by_code('subject_math', 'Education')
-    print(f"   查询 subject_math: {param}")
-
-    # 测试 get_params_by_parent_code
-    print("\n2. 测试 get_params_by_parent_code:")
-    params_list = BaseParamsModel.get_params_by_parent_code('edu_subject', 'Education')
-    params_list1 = BaseParamsModel.get_params_by_parent_code('edu_subject', 'Education')
-    BaseParamsModel.clear_param_cache()
-    params_list2 = BaseParamsModel.get_params_by_parent_code('edu_subject', 'Education')
-    print(f"   查询 edu_subject 的所有子参数:")
-    for p in params_list:
-        print(f"   - {p}")

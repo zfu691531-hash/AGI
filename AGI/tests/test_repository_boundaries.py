@@ -35,6 +35,20 @@ class RepositoryBoundaryTest(unittest.TestCase):
                 violations.append(f"{path.relative_to(ROOT)}: {sorted(overlap)}")
         self.assertEqual(violations, [])
 
+    def test_base_does_not_contain_historical_product_concepts(self) -> None:
+        violations = []
+        for path in (ROOT / "Base").rglob("*"):
+            if not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            overlap = [name for name in HISTORICAL if name in text]
+            if overlap:
+                violations.append(f"{path.relative_to(ROOT)}: {overlap}")
+        self.assertEqual(violations, [])
+
     def test_product_packages_do_not_import_historical_packages(self) -> None:
         violations = []
         for package in ("AGI", "Sophie"):
