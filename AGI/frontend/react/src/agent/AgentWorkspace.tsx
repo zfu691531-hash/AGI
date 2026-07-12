@@ -5,6 +5,8 @@ import { ComponentCollectionPage } from './ComponentCollectionPage';
 import { ComponentDetailPage } from './ComponentDetailPage';
 import { RegistryComponentPage } from './RegistryComponentPage';
 import { RegistryHistoryPage } from './RegistryHistoryPage';
+import { AgentRecipePage } from './AgentRecipePage';
+import { AgentRecipeHistoryPage } from './AgentRecipeHistoryPage';
 
 export function AgentWorkspace({ route, onNavigate }: {
   route: SophieRoute;
@@ -12,6 +14,8 @@ export function AgentWorkspace({ route, onNavigate }: {
 }) {
   if (route.kind === 'agent-home') return <AgentCenterPage onNavigate={onNavigate} />;
   if (route.kind === 'agent-guide') return <AgentGuidePage onNavigate={onNavigate} />;
+  if (route.kind === 'agent-recipe') return <AgentRecipePage agentId={route.agentId} onNavigate={onNavigate} />;
+  if (route.kind === 'agent-recipe-history') return <AgentRecipeHistoryPage agentId={route.agentId} onNavigate={onNavigate} />;
   if (route.kind === 'component-collection') return <ComponentCollectionPage componentType={route.componentType} onNavigate={onNavigate} />;
   if (route.kind === 'component-history') return <RegistryHistoryPage componentType={route.componentType} componentId={route.componentId} onNavigate={onNavigate} />;
   const registryTypes = new Set(['prompt', 'model', 'provider', 'router', 'tool', 'skill', 'trace', 'storage']);

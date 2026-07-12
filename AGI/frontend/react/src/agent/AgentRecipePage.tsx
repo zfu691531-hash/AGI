@@ -1,0 +1,53 @@
+import { useEffect, useState } from 'react';
+import { getAgent, publishAgent, saveAgentDraft, testAgentDraft } from './agentApi';
+import type { AgentDraft } from './agentTypes';
+import { listRegistryComponents, listRegistryVersions } from './registryApi';
+import type { RegistryVersion } from './registryTypes';
+
+export function AgentRecipePage({ agentId, onNavigate }: { agentId: string; onNavigate: (path: string) => void }) {
+  const [draft, setDraft] = useState<AgentDraft | null>(null);
+  const [capabilities, setCapabilities] = useState<RegistryVersion[]>([]);
+  const [status, setStatus] = useState('');
+  const [tested, setTested] = useState(false);
+
+  useEffect(() => {
+    getAgent(agentId).then(setDraft).catch(error => setStatus(`加载失败：${error.message}`));
+    listRegistryComponents().then(items => Promise.all(
+      items.filter(item => item.component_type === 'prompt' || item.component_type === 'skill')
+        .map(item => listRegistryVersions(item.component_id)),
+    )).then(groups => setCapabilities(groups.flat())).catch(error => setStatus(`能力加载失败：${error.message}`));
+  }, [agentId]);
+
+  if (!draft) return <main className="agent-page"><article className="agent-main agent-detail"><h1>Agent 编辑器</h1><p role="status">{status || '正在加载…'}</p></article></main>;
+  const update = (next: AgentDraft) => { setDraft(next); setTested(false); setStatus('草稿已修改，请重新测试'); };
+  const toggleCapability = (version: RegistryVersion) => {
+    const key = version.component_type === 'prompt' ? 'prompt_version_ids' : 'skill_version_ids';
+    const selected = draft[key];
+    update({ ...draft, [key]: selected.includes(version.version_id) ? selected.filter(id => id !== version.version_id) : [...selected, version.version_id] });
+  };
+
+  return <main className="agent-page"><article className="agent-main agent-detail">
+    <a href="/agent" onClick={event => { event.preventDefault(); onNavigate('/agent'); }}>返回 Agent 中心</a>
+    <p className="agent-eyebrow">Agent 配方</p><h1>{draft.name}</h1>
+    <section><h2>概览</h2>
+      <label>Agent 名称<input aria-label="Agent 名称" value={draft.name} onChange={event => update({ ...draft, name: event.target.value })} /></label>
+      <label>描述<textarea aria-label="描述" value={draft.description} onChange={event => update({ ...draft, description: event.target.value })} /></label>
+      <label>头像<input aria-label="头像" value={draft.avatar} onChange={event => update({ ...draft, avatar: event.target.value })} /></label>
+    </section>
+    <section><h2>人格</h2>
+      <label>人格指令<textarea aria-label="人格指令" value={draft.personality.instructions} onChange={event => update({ ...draft, personality: { ...draft.personality, instructions: event.target.value } })} /></label>
+      <label>语气<input aria-label="语气" value={draft.personality.tone} onChange={event => update({ ...draft, personality: { ...draft.personality, tone: event.target.value } })} /></label>
+      <label>回答密度<select aria-label="回答密度" value={draft.personality.answer_density} onChange={event => update({ ...draft, personality: { ...draft.personality, answer_density: event.target.value as AgentDraft['personality']['answer_density'] } })}><option value="brief">简洁</option><option value="balanced">平衡</option><option value="detailed">详细</option></select></label>
+    </section>
+    <section><h2>能力</h2><p>只可选择已经发布的 Prompt 与 Skill 版本。</p><div className="agent-capability-picker">
+      {capabilities.map(version => { const ids = version.component_type === 'prompt' ? draft.prompt_version_ids : draft.skill_version_ids; return <label className="agent-card" key={version.version_id}><input type="checkbox" checked={ids.includes(version.version_id)} onChange={() => toggleCapability(version)} /><strong>{version.name} · 版本 {version.version_number}</strong><span>{version.component_type === 'prompt' ? 'Prompt' : 'Skill'}</span></label>; })}
+    </div></section>
+    <section><h2>测试与发布</h2><label>测试用例<textarea aria-label="测试用例" value={draft.test_cases.join('\n')} onChange={event => update({ ...draft, test_cases: event.target.value.split('\n').filter(Boolean) })} /></label>
+      <div className="registry-actions"><button type="button" onClick={async () => { try { const saved = await saveAgentDraft(draft); setDraft(saved); setTested(false); setStatus('草稿已保存'); } catch (error) { setStatus(`保存失败：${(error as Error).message}`); } }}>保存草稿</button>
+        <button type="button" onClick={async () => { try { const saved = await saveAgentDraft(draft); setDraft(saved); const result = await testAgentDraft(agentId); setTested(result.ok); setStatus(result.ok ? '测试通过' : `测试未通过：${result.errors[0]?.message ?? ''}`); } catch (error) { setTested(false); setStatus(`测试未通过：${(error as Error).message}`); } }}>运行测试</button>
+        <button type="button" disabled={!tested} onClick={async () => { try { const result = await publishAgent(agentId); setStatus(result.applied ? 'Agent 已发布' : `发布失败：${result.error ?? ''}`); setTested(false); } catch (error) { setStatus(`发布失败：${(error as Error).message}`); } }}>发布 Agent</button>
+        <button type="button" onClick={() => onNavigate(`/agent/agents/${agentId}/history`)}>历史版本</button></div>
+      <p className={`agent-test-result${tested ? ' is-passing' : ''}`} role="status">{status}</p>
+    </section>
+  </article></main>;
+}

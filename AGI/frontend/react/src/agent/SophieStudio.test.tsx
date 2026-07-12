@@ -20,3 +20,12 @@ it('opens as a native collaboration pane and applies a returned draft to the cur
   await waitFor(() => expect(listener).toHaveBeenCalled());
   window.removeEventListener('registry-draft-updated', listener);
 });
+
+it('passes the agent recipe route kind and agent id as assistant context', async () => {
+  vi.mocked(api.assistRegistryDraft).mockResolvedValue({ reply: '已修改', summary: '已更新 Agent', diff: '' });
+  render(<SophieStudio route={{ kind: 'agent-recipe', agentId: 'writing-agent' }} onNavigate={vi.fn()}><div>Agent 编辑器</div></SophieStudio>);
+  fireEvent.click(screen.getByRole('button', { name: /与 Sophie 共创/ }));
+  fireEvent.change(screen.getByLabelText('告诉 Sophie 想怎么修改'), { target: { value: '更简洁' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送给 Sophie' }));
+  await waitFor(() => expect(api.assistRegistryDraft).toHaveBeenCalledWith('更简洁', { kind: 'agent-recipe', agentId: 'writing-agent' }));
+});
