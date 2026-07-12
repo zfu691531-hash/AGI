@@ -34,11 +34,11 @@ RUN adduser --disabled-password --gecos '' appuser && \
 USER appuser
 
 # 暴露端口
-EXPOSE 8000
+EXPOSE 8020
 
 # 健康检查
 HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8000/docs || exit 1
+    CMD curl -f http://localhost:8020/sophie/health || exit 1
 
 # 启动命令
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "AGI.main:app", "--host", "0.0.0.0", "--port", "8020"]

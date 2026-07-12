@@ -29,20 +29,6 @@ x-app-env: &app-env
       - NEO4J_DATABASE=neo4j
 
 services:
-  app:
-    build: .
-    ports:
-      - "8000:8000"
-    environment: *app-env
-    depends_on:
-      mysql:
-        condition: service_healthy
-      neo4j:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - app-network
-
   agi-app:
     build: .
     command: ["uvicorn", "AGI.main:app", "--host", "0.0.0.0", "--port", "8020"]

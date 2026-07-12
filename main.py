@@ -1,22 +1,14 @@
-from Base.Config.logConfig import setup_logging
-# 日志配置初始化
-setup_logging()
+"""Sophie 的正式本地启动入口。"""
 
-from fastapi import FastAPI, Body
+from __future__ import annotations
 
-from Base.Client.mysqlClient import MySQLClient
+from scripts.start_sophie import main as sophie_main
 
 
-app = FastAPI()
+def main(argv: list[str] | None = None) -> int:
+    """启动 Sophie，或在 ``--check`` 模式检查已运行的服务。"""
+    return sophie_main(argv)
 
 
-
-@app.post("/execute_sql")
-def read_root(sql:str= Body(..., embed=True)):
-    result = MySQLClient().execute_sync(sql)
-    return result
-
-
-if __name__ == '__main__':
-    import uvicorn
-    uvicorn.run(app="main:app", host="0.0.0.0", port=8000)
+if __name__ == "__main__":
+    raise SystemExit(main())

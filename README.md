@@ -36,13 +36,13 @@ cd ../../..
 以后从项目根目录使用一个命令启动 Sophie：
 
 ```bash
-.venv/bin/python scripts/start_sophie.py
+.venv/bin/python main.py
 ```
 
 Windows PowerShell 使用：
 
 ```powershell
-.venv\Scripts\python.exe scripts\start_sophie.py
+.venv\Scripts\python.exe main.py
 ```
 
 启动器会按顺序检查 Docker、启动并等待 MySQL、检查 Ollama 和 `qwen3:8b`，然后启动或复用 Sophie 后端与前端。前端缺失时，启动器优先使用全局 `pnpm`，否则使用 `corepack pnpm`；已经运行的前端不会因为当前环境找不到 pnpm 而被拒绝。只有全部就绪后才会显示：
@@ -54,7 +54,7 @@ Sophie 页面：http://127.0.0.1:3020
 如果任何依赖不可用，启动器会明确显示失败位置，不会把“进程已经启动”当作“Sophie 可以使用”。只检查当前状态、不启动新的前后端进程时运行：
 
 ```bash
-.venv/bin/python scripts/start_sophie.py --check
+.venv/bin/python main.py --check
 ```
 
 启动完成后：
