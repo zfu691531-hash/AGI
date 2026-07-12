@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -38,6 +38,6 @@ it('ignores delayed history from the previous agent', async () => {
   const { rerender } = render(<AgentRecipeHistoryPage agentId="agent-a" onNavigate={vi.fn()} />);
   rerender(<AgentRecipeHistoryPage agentId="agent-b" onNavigate={vi.fn()} />);
   expect(await screen.findByText(/Agent B/)).toBeInTheDocument();
-  resolveOld([version]);
-  expect(screen.queryByText(/写作助手/)).not.toBeInTheDocument();
+  await act(async () => { resolveOld([version]); await oldHistory; });
+  await waitFor(() => expect(screen.queryByText(/写作助手/)).not.toBeInTheDocument());
 });

@@ -64,30 +64,23 @@ it('invalidates a passing test after the draft is edited', async () => {
   expect(screen.getByRole('button', { name: '发布 Agent' })).toBeDisabled();
 });
 
-it('does not accept a passing test response after the draft changes', async () => {
-  const saving = deferred<typeof draft>();
-  vi.mocked(agentApi.saveAgentDraft).mockReturnValueOnce(saving.promise);
-  render(<AgentRecipePage agentId="writing-agent" onNavigate={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: '运行测试' }));
-  fireEvent.change(screen.getByLabelText('Agent 名称'), { target: { value: '测试期间编辑' } });
-  saving.resolve(draft);
-  await waitFor(() => expect(agentApi.saveAgentDraft).toHaveBeenCalled());
-  expect(agentApi.testAgentDraft).not.toHaveBeenCalled();
-  expect(screen.getByLabelText('Agent 名称')).toHaveValue('测试期间编辑');
-  expect(screen.getByRole('button', { name: '发布 Agent' })).toBeDisabled();
-});
-
-it('does not enable publishing when the draft changes during the test request', async () => {
+it('disables editing and overlapping actions while testing the current draft', async () => {
   const testing = deferred<{ ok: boolean; errors: Array<Record<string, string>>; checked_component_versions: string[] }>();
   vi.mocked(agentApi.testAgentDraft).mockReturnValueOnce(testing.promise);
   render(<AgentRecipePage agentId="writing-agent" onNavigate={vi.fn()} />);
   fireEvent.click(await screen.findByRole('button', { name: '运行测试' }));
-  await waitFor(() => expect(agentApi.testAgentDraft).toHaveBeenCalled());
-  fireEvent.change(screen.getByLabelText('语气'), { target: { value: '严谨' } });
+  await waitFor(() => expect(agentApi.testAgentDraft).toHaveBeenCalledTimes(1));
+  expect(screen.getByLabelText('Agent 名称')).toBeDisabled();
+  expect(screen.getByRole('checkbox', { name: /用户 Prompt · 版本 2/ })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '保存草稿' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '运行测试' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '运行测试' }));
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }));
+  expect(agentApi.saveAgentDraft).toHaveBeenCalledTimes(1);
+  expect(agentApi.testAgentDraft).toHaveBeenCalledTimes(1);
   testing.resolve({ ok: true, errors: [], checked_component_versions: [] });
-  await waitFor(() => expect(screen.getByLabelText('语气')).toHaveValue('严谨'));
-  expect(screen.queryByText('测试通过')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '发布 Agent' })).toBeDisabled();
+  expect(await screen.findByText('测试通过')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '发布 Agent' })).toBeEnabled();
 });
 
 it('ignores delayed responses from the previous agent after agentId changes', async () => {

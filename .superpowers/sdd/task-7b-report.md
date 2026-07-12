@@ -27,3 +27,11 @@
 - Agent history now ignores stale loads, and rollback refresh is verified to render the newly returned version 2.
 - Added deferred-promise coverage for edits during both save and test requests, plus delayed agent/history responses after rerender.
 - `RegistryVersion` has no draft/published status field; the Registry versions endpoint is the published-version contract, so the UI displays only values returned by `listRegistryVersions` and cannot construct a typed draft-version counterexample.
+
+## Final action serialization follow-up
+
+- Added one serialized `busy` action state backed by a synchronous ref and unique action tokens.
+- Save, test, and publish reject overlapping handler entry; every editable field, capability checkbox, and action button is disabled until the current action settles.
+- Only the matching current action token may clear busy state in `finally`, preventing stale actions from unlocking a newer action.
+- Added deferred test coverage proving test/save cannot be triggered again while testing and that publishing unlocks only for the tested draft.
+- Strengthened the delayed history test with `act` and `waitFor` so its assertion runs after the stale callback has actually completed.
