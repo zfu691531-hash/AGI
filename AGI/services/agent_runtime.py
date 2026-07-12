@@ -45,7 +45,7 @@ class AgentRequestRuntime:
 
     @staticmethod
     def apply_to_messages(
-        messages: list[dict], resolved: ResolvedAgent, snapshot: RegistrySnapshot,
+        messages: list[dict], resolved: ResolvedAgent,
     ) -> list[dict]:
         if resolved.agent_version is None:
             return messages

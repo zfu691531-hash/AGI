@@ -13,7 +13,7 @@ from AGI.models.db.message import AGIMessage
 from AGI.models.schemas import ChatRequest
 from AGI.agents.runtime import agent_runtime
 from AGI.providers.provider_factory import create_chat_provider
-from AGI.services.agent_runtime import AgentRequestRuntime
+from AGI.services.agent_runtime import AgentRequestRuntime, ResolvedAgent
 from AGI.services.memory_service import AGIMemoryService
 from AGI.services.session_service import AGISessionService
 from AGI.skills.core.base import SkillContext
@@ -46,9 +46,7 @@ class AGIChatService:
 
     def chat(self, user_id: str, req: ChatRequest) -> dict:
         started = time.time()
-        snapshot = registry_runtime.pin_request()
-        resolved_agent = self.agent_request_runtime.resolve(req.agent_id, snapshot)
-        registry_trace = self._registry_trace(snapshot)
+        snapshot, resolved_agent, registry_trace = self._pin_request_runtime(req)
         session = self.session_service.get_or_create(user_id, req.session_uuid, model_name=req.model_name)
         user_message = self._save_message(session.session_uuid, user_id, "user", req.message)
         self.memory_service.save_message_to_short_memory(user_message)
@@ -99,7 +97,7 @@ class AGIChatService:
             agent_id=req.agent_id,
             component_ids=resolved_agent.prompt_component_ids if resolved_agent.agent_version else None,
         )
-        messages = self.agent_request_runtime.apply_to_messages(messages, resolved_agent, snapshot)
+        messages = self.agent_request_runtime.apply_to_messages(messages, resolved_agent)
         registry_trace = self._registry_trace(snapshot, prompt_ids=self._matching_prompt_ids(
             snapshot, decision, self._provider_name(chat_provider), chat_provider.model_name,
             agent_id=req.agent_id,
@@ -183,9 +181,14 @@ class AGIChatService:
 
     def stream_chat(self, user_id: str, req: ChatRequest) -> Generator[bytes, None, None]:
         started = time.time()
-        snapshot = registry_runtime.pin_request()
-        resolved_agent = self.agent_request_runtime.resolve(req.agent_id, snapshot)
-        registry_trace = self._registry_trace(snapshot)
+        try:
+            snapshot, resolved_agent, registry_trace = self._pin_request_runtime(req)
+        except ValueError as exc:
+            code = str(exc)
+            if code not in ("agent_not_published", "component_version_missing"):
+                raise
+            yield self._event("error", {"code": code, "message": code})
+            return
         decision = self.sophie_orchestrator.route(req.message)
         if (
             decision.needs_location
@@ -250,7 +253,7 @@ class AGIChatService:
             agent_id=req.agent_id,
             component_ids=resolved_agent.prompt_component_ids if resolved_agent.agent_version else None,
         )
-        messages = self.agent_request_runtime.apply_to_messages(messages, resolved_agent, snapshot)
+        messages = self.agent_request_runtime.apply_to_messages(messages, resolved_agent)
         registry_trace = self._registry_trace(snapshot, prompt_ids=self._matching_prompt_ids(
             snapshot, decision, self._provider_name(chat_provider), chat_provider.model_name,
             agent_id=req.agent_id,
@@ -367,6 +370,13 @@ class AGIChatService:
     @staticmethod
     def _event(event_type: str, payload: dict) -> bytes:
         return f"event: {event_type}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+
+    def _pin_request_runtime(
+        self, req: ChatRequest,
+    ) -> tuple[RegistrySnapshot, ResolvedAgent, dict]:
+        snapshot = registry_runtime.pin_request()
+        resolved_agent = self.agent_request_runtime.resolve(req.agent_id, snapshot)
+        return snapshot, resolved_agent, self._registry_trace(snapshot)
 
     @staticmethod
     def _providers_for_decision(decision: RouteDecision):

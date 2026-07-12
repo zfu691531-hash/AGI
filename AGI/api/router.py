@@ -240,6 +240,11 @@ def get_run(message_uuid: str, user_id: str = Depends(get_sophie_local_user_id))
 def chat(req: ChatRequest, user_id: str = Depends(get_sophie_local_user_id)):
     try:
         return {"data": AGIChatService().chat(user_id=user_id, req=req)}
+    except ValueError as exc:
+        if str(exc) in ("agent_not_published", "component_version_missing"):
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        logger.exception("AGI chat request failed")
+        raise HTTPException(status_code=502, detail=AI_UNAVAILABLE_DETAIL) from exc
     except Exception as exc:
         logger.exception("AGI chat request failed")
         raise HTTPException(status_code=502, detail=AI_UNAVAILABLE_DETAIL) from exc

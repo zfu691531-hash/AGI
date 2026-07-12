@@ -29,3 +29,10 @@ All test commands used `OPENAI_API_KEY=test .venv/bin/python` and mocked/local t
 
 - The shared singleton required two minimal files beyond the brief's original commit list: `AGI/agents/runtime.py` and `AGI/api/agent_router.py`. This avoids the circular import caused by importing an API module from `chat_service`.
 - Existing direct Sophie actions remain handled by `SophieRequestOrchestrator`; the Agent Skill allow-list applies to the existing `SkillRouter`/`SkillExecutor` path.
+
+## Review Follow-up
+
+- Public synchronous chat now maps `agent_not_published` and `component_version_missing` to HTTP 422 with a stable detail value; unrelated failures retain the existing 502 mapping.
+- Streaming Agent resolution failures now emit one structured SSE `error` event and end cleanly.
+- Sync and stream integration tests call the real `AGIChatService` methods with provider/store boundaries replaced by local test doubles. They verify one Agent pin and one Registry pin per request, final provider system-message order, and identical Agent trace values across response events and persisted runtime JSON.
+- Sync and stream share `_pin_request_runtime`; `apply_to_messages` no longer accepts an unused Registry snapshot.
