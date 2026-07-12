@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -53,10 +53,13 @@ class TaskCreateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=255)
     session_uuid: Optional[str] = None
     source_text: Optional[str] = None
+    next_step: Optional[str] = Field(None, max_length=500)
 
 
 class TaskUpdateRequest(BaseModel):
-    status: str = Field(..., pattern="^(open|done)$")
+    status: Literal["pending_confirmation", "in_progress", "scheduled", "completed", "failed", "dismissed"]
+    next_step: Optional[str] = Field(None, max_length=500)
+    failure_reason: Optional[str] = Field(None, max_length=1000)
 
 
 class ShortMemoryMessage(BaseModel):

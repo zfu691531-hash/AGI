@@ -1,0 +1,56 @@
+import type { AnswerRuntime, ChatAnswer, SkillSource } from '../types';
+
+const ROUTE_LABELS: Record<string, string> = {
+  cloud_fast: '云端处理',
+  cloud_reasoning: '云端推理',
+  cloud_search: '实时搜索',
+  local_tool: '本地工具',
+  weather_tool: '天气工具',
+  local_fallback: '本地回退',
+  failed: '处理失败',
+};
+
+function mergeRuntime(answer: ChatAnswer, payload: Record<string, any>): AnswerRuntime {
+  const current = answer.runtime || { sources: [], steps: [] };
+  return {
+    ...current,
+    route: payload.route ?? current.route,
+    provider: payload.provider ?? current.provider,
+    model: payload.model ?? current.model,
+    duration_ms: payload.duration_ms ?? current.duration_ms,
+    sources: payload.sources ?? payload.online_sources ?? current.sources,
+    steps: payload.skill_runs ?? payload.steps ?? current.steps,
+    desktop_action: payload.desktop_action ?? current.desktop_action,
+  };
+}
+
+export function applyStreamEvent(answer: ChatAnswer, event: string, payload: Record<string, any>): ChatAnswer {
+  const runtime = mergeRuntime(answer, payload);
+  if (event === 'content') return { ...answer, content: `${answer.content}${payload.content || ''}`, runtime };
+  if (event === 'reasoning') return { ...answer, content: `${answer.content}${payload.content || ''}`, runtime };
+  if (event === 'message_end') {
+    return { ...answer, content: payload.answer ?? answer.content, message_uuid: payload.message_uuid ?? answer.message_uuid, runtime, loading: false, status: 'success' };
+  }
+  if (event === 'error') {
+    const error = payload.message || '请求失败';
+    return { ...answer, content: answer.content || error, error, runtime: { ...runtime, route: payload.route || runtime.route || 'failed' }, loading: false, status: 'failed' };
+  }
+  if (event === 'message_start' || event === 'route') return { ...answer, runtime };
+  return answer;
+}
+
+export function visibleSources(sources: SkillSource[] = []): SkillSource[] {
+  return sources.filter((source) => /^https?:\/\//i.test(source.url || ''));
+}
+
+export function formatRouteSummary(runtime?: AnswerRuntime | null): string {
+  if (!runtime?.route) return '自动调度';
+  const duration = runtime.duration_ms != null ? ` · ${runtime.duration_ms}ms` : '';
+  return `${ROUTE_LABELS[runtime.route] || runtime.route}${duration}`;
+}
+
+export function repairSuggestion(error?: string, route?: string): string {
+  if (route === 'cloud_search') return '实时来源暂时不可用，请稍后重试或换一个更明确的问题。';
+  if (route === 'weather_tool') return '请检查定位授权，或在问题中直接写明城市后重试。';
+  return error ? '请检查服务状态后重试。' : '';
+}

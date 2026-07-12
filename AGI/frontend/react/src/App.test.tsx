@@ -1,0 +1,157 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import App from './App';
+
+const api = vi.hoisted(() => ({
+  listSessions: vi.fn(), createSession: vi.fn(), listMessages: vi.fn(), streamChat: vi.fn(), getSophieSettings: vi.fn(),
+}));
+
+vi.mock('./api/client', () => api);
+
+describe('focused Sophie app', () => {
+  beforeEach(() => {
+    window.history.replaceState({}, '', '/');
+    Object.values(api).forEach((mock) => mock.mockReset());
+    api.listSessions.mockResolvedValue([]);
+    api.createSession.mockResolvedValue({ session_uuid: 's1', title: '新对话' });
+    api.listMessages.mockResolvedValue([]);
+    api.getSophieSettings.mockResolvedValue({ settings: { location_access: 'ask' }, source: 'fallback', capabilities: {} });
+    api.streamChat.mockImplementation(async (_body, onEvent) => {
+      onEvent('message_start', { route: 'cloud_fast', provider: 'deepseek', model: 'chat' });
+      onEvent('content', { content: '你好' });
+      onEvent('message_end', { answer: '你好', route: 'cloud_fast', duration_ms: 10 });
+      return { terminalEvent: 'message_end' };
+    });
+  });
+
+  it('navigates to Agent and back to the shared chat shell', async () => {
+    window.history.replaceState({}, '', '/');
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('link', { name: 'Agent' }));
+    expect(await screen.findByRole('heading', { name: 'Agent 中心' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: '对话' }));
+    expect(screen.getByPlaceholderText('给 Sophie 发送消息')).toBeInTheDocument();
+  });
+
+  it('preserves an unsent chat draft while visiting Agent', async () => {
+    render(<App />);
+    const composer = await screen.findByPlaceholderText('给 Sophie 发送消息');
+    fireEvent.change(composer, { target: { value: '返回后仍要保留的草稿' } });
+
+    fireEvent.click(screen.getByRole('link', { name: 'Agent' }));
+    expect(await screen.findByRole('heading', { name: 'Agent 中心' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: '对话' }));
+
+    expect(screen.getByPlaceholderText('给 Sophie 发送消息')).toHaveValue('返回后仍要保留的草稿');
+  });
+
+  it('uses the continuous C2 layout without session navigation', async () => {
+    const { container } = render(<App />);
+
+    expect(await screen.findByPlaceholderText('给 Sophie 发送消息')).toBeInTheDocument();
+    expect(container.querySelector('.continuous-app')).toBeInTheDocument();
+    expect(container.querySelector('.sophie-topbar')).toBeInTheDocument();
+    expect(container.querySelector('.conversation-column')).toBeInTheDocument();
+    expect(container.querySelector('.continuous-composer')).toBeInTheDocument();
+    expect(container.querySelector('.sophie-sidebar')).not.toBeInTheDocument();
+    expect(container.querySelector('.pending-nav')).not.toBeInTheDocument();
+    expect(container.querySelector('.new-chat-button')).not.toBeInTheDocument();
+  });
+
+  it('opens directly into chat without login controls', async () => {
+    render(<App />);
+    expect(await screen.findByPlaceholderText('给 Sophie 发送消息')).toBeInTheDocument();
+    expect(screen.queryByText('登录')).not.toBeInTheDocument();
+    expect(screen.queryByText('注册')).not.toBeInTheDocument();
+    expect(screen.queryByText('退出登录')).not.toBeInTheDocument();
+    expect(screen.queryByText('新对话')).not.toBeInTheDocument();
+    expect(screen.queryByText('最近对话')).not.toBeInTheDocument();
+  });
+
+  it('restores the active session without user action', async () => {
+    api.listSessions.mockResolvedValueOnce([{ session_uuid: 'existing', title: '旧会话' }]);
+    api.listMessages.mockResolvedValueOnce([
+      { message_uuid: 'm1', session_uuid: 'existing', role: 'assistant', content: '欢迎回来' },
+    ]);
+
+    render(<App />);
+
+    expect(await screen.findByText('欢迎回来')).toBeInTheDocument();
+    expect(api.listMessages).toHaveBeenCalledWith('existing');
+    expect(api.createSession).not.toHaveBeenCalled();
+  });
+
+  it('waits for session discovery and history before sending into the existing session', async () => {
+    let resolveSessions!: (sessions: Array<{ session_uuid: string }>) => void;
+    let resolveMessages!: (messages: Array<{ message_uuid: string; session_uuid: string; role: string; content: string }>) => void;
+    api.listSessions.mockReturnValueOnce(new Promise((resolve) => { resolveSessions = resolve; }));
+    api.listMessages.mockReturnValueOnce(new Promise((resolve) => { resolveMessages = resolve; }));
+
+    render(<App />);
+    const input = screen.getByPlaceholderText('给 Sophie 发送消息');
+    fireEvent.change(input, { target: { value: '继续聊' } });
+
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    expect(api.createSession).not.toHaveBeenCalled();
+
+    resolveSessions([{ session_uuid: 'existing' }]);
+    await waitFor(() => expect(api.listMessages).toHaveBeenCalledWith('existing'));
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+
+    resolveMessages([{ message_uuid: 'old', session_uuid: 'existing', role: 'assistant', content: '历史消息' }]);
+    await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findByText('历史消息')).toBeInTheDocument();
+    expect(await screen.findAllByText('继续聊')).toHaveLength(1);
+    expect(api.createSession).not.toHaveBeenCalled();
+    expect(api.streamChat).toHaveBeenCalledWith(expect.objectContaining({ session_uuid: 'existing' }), expect.any(Function));
+  });
+
+  it('keeps the composer usable when initial sessions fail', async () => {
+    api.listSessions.mockRejectedValueOnce(new Error('会话加载失败'));
+    render(<App />);
+    expect(await screen.findByText('会话加载失败')).toBeInTheDocument();
+    expect(screen.getByText('本地运行不可用')).toBeVisible();
+    expect(screen.queryByText('本地运行中')).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText('给 Sophie 发送消息')).toBeEnabled();
+  });
+
+  it('stops loading after message_end', async () => {
+    render(<App />);
+    const input = await screen.findByPlaceholderText('给 Sophie 发送消息');
+    fireEvent.change(input, { target: { value: '你好' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findAllByText('你好')).toHaveLength(2);
+    fireEvent.change(input, { target: { value: '再问一次' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled());
+    expect(screen.getByText('云端处理 · 10ms')).toBeInTheDocument();
+  });
+
+  it('retries denied location once without duplicating the user message', async () => {
+    api.streamChat
+      .mockImplementationOnce(async (_body, onEvent) => {
+        onEvent('location_required', { message: '需要定位' });
+        return { terminalEvent: 'eof' };
+      })
+      .mockImplementationOnce(async (body, onEvent) => {
+        expect(body.location_denied).toBe(true);
+        onEvent('message_end', { answer: '请告诉我城市', route: 'weather_tool' });
+        return { terminalEvent: 'message_end' };
+      });
+    Object.defineProperty(navigator, 'geolocation', { value: { getCurrentPosition: (_ok: unknown, denied: (error: Error) => void) => denied(new Error('denied')) }, configurable: true });
+
+    render(<App />);
+    const input = await screen.findByPlaceholderText('给 Sophie 发送消息');
+    fireEvent.change(input, { target: { value: '今天天气怎么样' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findByText('请告诉我城市')).toBeInTheDocument();
+    expect(screen.getAllByText('今天天气怎么样')).toHaveLength(1);
+    expect(api.streamChat).toHaveBeenCalledTimes(2);
+  });
+});

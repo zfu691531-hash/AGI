@@ -1,0 +1,88 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { listSessions, normalizeApiError, streamChat } from './client';
+
+function streamResponse(chunks: string[], status = 200) {
+  const encoder = new TextEncoder();
+  return new Response(new ReadableStream({
+    start(controller) {
+      chunks.forEach((chunk) => controller.enqueue(encoder.encode(chunk)));
+      controller.close();
+    },
+  }), { status, headers: { 'Content-Type': 'text/event-stream' } });
+}
+
+function openTerminalResponse(eventName: 'message_end' | 'error') {
+  const encoder = new TextEncoder();
+  const cancel = vi.fn();
+  const response = new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(`event: ${eventName}\ndata: {"message":"done"}\n\n`));
+    },
+    cancel,
+  }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  return { response, cancel };
+}
+
+describe('Sophie API client', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it.each(['message_end', 'error'] as const)('stops and cancels an open reader after %s', async (eventName) => {
+    const { response, cancel } = openTerminalResponse(eventName);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+
+    const result = await Promise.race([
+      streamChat({ message: 'hi' }, vi.fn()),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('仍在等待 EOF')), 50)),
+    ]);
+
+    expect(result).toEqual({ terminalEvent: eventName });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('flushes a final SSE frame without a trailing blank line', async () => {
+    const onEvent = vi.fn();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse([
+      'event: message_end\ndata: {"answer":"完成"}',
+    ])));
+
+    const result = await streamChat({ message: 'hi' }, onEvent);
+
+    expect(result).toEqual({ terminalEvent: 'message_end' });
+    expect(onEvent).toHaveBeenCalledWith('message_end', { answer: '完成' });
+  });
+
+  it('rejects malformed SSE JSON with a readable message', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse([
+      'event: content\ndata: {broken}\n\n',
+    ])));
+
+    await expect(streamChat({ message: 'hi' }, vi.fn())).rejects.toThrow('流式响应格式错误');
+  });
+
+  it('normalizes FastAPI detail JSON instead of displaying raw JSON', async () => {
+    const response = new Response(JSON.stringify({ detail: '服务不可用' }), {
+      status: 502,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+    await expect(normalizeApiError(response)).resolves.toBe('服务不可用');
+  });
+
+  it('does not send Authorization for Sophie requests', async () => {
+    localStorage.setItem('agi_access_token', 'secret-token');
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await listSessions();
+
+    const headers = new Headers(fetchMock.mock.calls[0][1].headers);
+    expect(headers.has('Authorization')).toBe(false);
+  });
+});

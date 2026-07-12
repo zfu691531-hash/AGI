@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import datetime
 from typing import ClassVar, Optional
@@ -87,6 +88,43 @@ class AGITask(AGIBaseDBModel):
         if not self.task_uuid:
             self.task_uuid = uuid.uuid4().hex
         return super().save()
+
+    def metadata(self) -> dict:
+        try:
+            value = json.loads(self.metadata_json or "{}")
+        except (TypeError, ValueError):
+            value = {}
+        if not isinstance(value, dict):
+            value = {}
+        return {
+            key: value[key]
+            for key in ("next_step", "failure_reason", "suggested_by", "source_message_uuid")
+            if isinstance(value.get(key), str) and value[key]
+        }
+
+    def to_public_dict(self) -> dict:
+        status = {"open": "scheduled", "done": "completed"}.get(self.status, self.status)
+        metadata = self.metadata()
+        defaults = {
+            "pending_confirmation": "确认后再安排此任务。",
+            "scheduled": "选择“开始处理”后更新状态。",
+            "in_progress": "完成后标记已完成，或标记失败。",
+            "completed": "如需继续，请重新安排。",
+            "failed": "修改下一步后重新安排。",
+        }
+        if status in defaults and "next_step" not in metadata:
+            metadata["next_step"] = defaults[status]
+        metadata.setdefault("suggested_by", "manual")
+        return {
+            "task_uuid": self.task_uuid,
+            "title": self.title,
+            "status": status,
+            "session_uuid": self.session_uuid,
+            "source_text": self.source_text,
+            "metadata": metadata,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
 
     @classmethod
     def list_by_user(cls, user_id: str, status: Optional[str] = None, limit: int = 50, offset: int = 0):

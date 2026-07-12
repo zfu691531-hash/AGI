@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest';
+
+import type { ChatAnswer } from '../types';
+import { applyStreamEvent, formatRouteSummary, repairSuggestion, visibleSources } from './runtime';
+
+const answer = (id: string): ChatAnswer => ({
+  message_uuid: id,
+  session_uuid: 's1',
+  role: 'assistant',
+  content: '',
+  loading: true,
+  runtime: { sources: [], steps: [] },
+});
+
+describe('answer runtime reducer', () => {
+  it('updates only the supplied answer', () => {
+    const a = answer('a');
+    const b = answer('b');
+    const nextA = applyStreamEvent(a, 'content', { content: '一' });
+
+    expect(nextA.content).toBe('一');
+    expect(b.content).toBe('');
+  });
+
+  it('records fallback route and ends loading on message_end', () => {
+    const routed = applyStreamEvent(answer('a'), 'route', { route: 'local_fallback', provider: 'ollama' });
+    const ended = applyStreamEvent(routed, 'message_end', { answer: '完成', duration_ms: 25 });
+
+    expect(ended.runtime?.route).toBe('local_fallback');
+    expect(ended.loading).toBe(false);
+    expect(ended.content).toBe('完成');
+  });
+
+  it('marks an error as terminal and offers a scoped suggestion', () => {
+    const failed = applyStreamEvent(answer('a'), 'error', { message: '实时来源不可用', route: 'cloud_search' });
+
+    expect(failed.status).toBe('failed');
+    expect(failed.loading).toBe(false);
+    expect(repairSuggestion(failed.error, failed.runtime?.route)).toContain('稍后重试');
+  });
+
+  it('shows only clickable http sources', () => {
+    expect(visibleSources([
+      { title: '有效', url: 'https://example.com' },
+      { title: '缺失' },
+      { title: '危险', url: 'javascript:alert(1)' },
+    ])).toEqual([{ title: '有效', url: 'https://example.com' }]);
+  });
+
+  it('formats routes in plain Chinese', () => {
+    expect(formatRouteSummary({ route: 'weather_tool', provider: 'open-meteo', duration_ms: 20, sources: [], steps: [] })).toBe('天气工具 · 20ms');
+  });
+});

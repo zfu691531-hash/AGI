@@ -45,6 +45,38 @@ class FakeProcess:
 
 
 class SophieStartupTest(unittest.TestCase):
+    def test_frontend_manifest_pins_pnpm_version(self):
+        root = Path(__file__).resolve().parents[2]
+        manifest = json.loads((root / "AGI/frontend/react/package.json").read_text())
+
+        self.assertEqual(manifest.get("packageManager"), "pnpm@11.7.0")
+
+    def test_frontend_command_prefers_global_pnpm(self):
+        launcher = SophieLauncher(
+            which=lambda name: {
+                "pnpm": "/usr/local/bin/pnpm",
+                "corepack": "/usr/local/bin/corepack",
+            }.get(name)
+        )
+
+        self.assertEqual(launcher.frontend_package_command(), ["/usr/local/bin/pnpm"])
+
+    def test_frontend_command_falls_back_to_corepack(self):
+        launcher = SophieLauncher(
+            which=lambda name: "/usr/local/bin/corepack" if name == "corepack" else None
+        )
+
+        self.assertEqual(
+            launcher.frontend_package_command(),
+            ["/usr/local/bin/corepack", "pnpm"],
+        )
+
+    def test_frontend_command_explains_missing_package_manager(self):
+        launcher = SophieLauncher(which=lambda _name: None)
+
+        with self.assertRaisesRegex(StartupError, "Corepack.*pnpm"):
+            launcher.frontend_package_command()
+
     def test_launcher_uses_database_aware_health_endpoint(self):
         self.assertEqual(BACKEND_HEALTH_URL, "http://127.0.0.1:8020/sophie/health")
 
@@ -131,7 +163,23 @@ class SophieStartupTest(unittest.TestCase):
             with self.assertRaisesRegex(StartupError, "ollama pull qwen3:8b"):
                 launcher.preflight()
 
-    def test_preflight_rejects_missing_node(self):
+    def test_missing_frontend_rejects_missing_node(self):
+        def get_text(url):
+            if url.endswith("/sophie/health"):
+                return '{"status":"ok"}'
+            raise OSError("frontend not listening")
+
+        launcher = SophieLauncher(
+            root=Path("/tmp/sophie"),
+            which=lambda name: None if name == "node" else f"/usr/local/bin/{name}",
+            get_text=get_text,
+            sleep=lambda _: None,
+        )
+
+        with self.assertRaisesRegex(StartupError, "Node.js"):
+            launcher.ensure_application_ready()
+
+    def test_preflight_does_not_require_frontend_tools(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / ".venv/bin").mkdir(parents=True)
@@ -146,7 +194,9 @@ class SophieStartupTest(unittest.TestCase):
                     CompletedProcess(
                         ["docker", "compose"],
                         0,
-                        json.dumps({"Service": "mysql", "State": "running", "Health": "healthy"}),
+                        json.dumps(
+                            {"Service": "mysql", "State": "running", "Health": "healthy"}
+                        ),
                         "",
                     ),
                 ]
@@ -154,13 +204,14 @@ class SophieStartupTest(unittest.TestCase):
             launcher = SophieLauncher(
                 root=root,
                 runner=runner,
-                which=lambda name: None if name == "node" else f"/usr/local/bin/{name}",
+                which=lambda name: (
+                    f"/usr/local/bin/{name}" if name in {"docker", "ollama"} else None
+                ),
                 get_json=lambda _: {"models": [{"name": "qwen3:8b"}]},
                 sleep=lambda _: None,
             )
 
-            with self.assertRaisesRegex(StartupError, "Node.js"):
-                launcher.preflight()
+            launcher.preflight()
 
     def test_application_start_reuses_healthy_services(self):
         spawned = []
@@ -208,6 +259,47 @@ class SophieStartupTest(unittest.TestCase):
 
         launcher.stop_owned_processes(owned)
         self.assertTrue(all(process.terminated for _, _, process in spawned))
+
+    def test_application_start_uses_corepack_when_frontend_is_missing(self):
+        spawned = []
+
+        def spawn(command, cwd):
+            process = FakeProcess()
+            spawned.append((command, cwd, process))
+            return process
+
+        def get_text(url):
+            if url.endswith("/sophie/health"):
+                return '{"status":"ok"}'
+            if any("dev" in command for command, _, _ in spawned):
+                return "<title>Sophie</title>"
+            raise OSError("frontend not listening")
+
+        launcher = SophieLauncher(
+            root=Path("/tmp/sophie"),
+            which=lambda name: {
+                "node": "/usr/local/bin/node",
+                "corepack": "/usr/local/bin/corepack",
+            }.get(name),
+            get_text=get_text,
+            spawner=spawn,
+            sleep=lambda _: None,
+        )
+
+        launcher.ensure_application_ready()
+
+        self.assertEqual(
+            spawned[0][0],
+            [
+                "/usr/local/bin/corepack",
+                "pnpm",
+                "dev",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "3020",
+            ],
+        )
 
     def test_check_mode_verifies_without_starting_application_processes(self):
         calls = []

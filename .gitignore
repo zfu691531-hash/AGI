@@ -155,6 +155,9 @@ docs/
 
 # Claude Workspace (AI 助手临时生成内容)
 .claude-workspace/
+
+# Codex/Superpowers local scratch state (contains no project source)
+.superpowers/
 # =============================
 # 大文件 / 二进制文件 / 模型文件（ML 场景常见）
 # =============================

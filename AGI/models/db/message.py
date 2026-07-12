@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import datetime
 from typing import ClassVar, Optional
@@ -50,6 +51,15 @@ class AGIMessage(AGIBaseDBModel):
             self.message_uuid = uuid.uuid4().hex
         return super().save()
 
+    def to_public_dict(self) -> dict:
+        data = self.to_dict()
+        try:
+            data["runtime"] = json.loads(self.metadata_json) if self.metadata_json else None
+        except (TypeError, json.JSONDecodeError):
+            data["runtime"] = None
+        data.pop("metadata_json", None)
+        return data
+
     @classmethod
     def list_by_session(cls, user_id: str, session_uuid: str, limit: int = 100, offset: int = 0):
         return cls.find_by(
@@ -73,3 +83,31 @@ class AGIMessage(AGIBaseDBModel):
         rows.reverse()
         return rows
 
+    @classmethod
+    def list_runtime_candidates(
+        cls,
+        user_id: str,
+        session_uuid: str | None = None,
+        message_uuid: str | None = None,
+    ):
+        """Return only this user's persisted assistant messages with runtime metadata."""
+        try:
+            cls._ensure_table_exists()
+            db = cls.get_db_connection()
+            if db is None:
+                return [] if message_uuid is None else None
+            clauses = ["user_id = %s", "role = %s", "metadata_json IS NOT NULL"]
+            params: list[str] = [user_id, "assistant"]
+            if session_uuid is not None:
+                clauses.append("session_uuid = %s")
+                params.append(session_uuid)
+            if message_uuid is not None:
+                clauses.append("message_uuid = %s")
+                params.append(message_uuid)
+            sql = f"SELECT * FROM {cls.get_table_name_with_db()} WHERE {' AND '.join(clauses)} ORDER BY created_at DESC"
+            if message_uuid is not None:
+                rows = db.execute(sql, tuple(params))
+                return cls(**rows[0]) if rows else None
+            return [cls(**row) for row in db.execute(sql, tuple(params))]
+        except Exception:
+            return [] if message_uuid is None else None

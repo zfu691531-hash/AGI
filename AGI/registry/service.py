@@ -1,0 +1,232 @@
+import uuid
+import json
+import difflib
+from dataclasses import dataclass
+
+from AGI.registry.schemas import RegistryComponentDraft, RegistryComponentVersion, RegistrySnapshot
+from AGI.registry.validation import validate_draft
+from AGI.models.db.registry import AGIRegistryComponent, AGIRegistrySnapshot, AGIRegistryTestRun, AGIRegistryVersion
+
+
+@dataclass(frozen=True)
+class PublishResult:
+    applied: bool
+    snapshot: RegistrySnapshot | None = None
+    version: RegistryComponentVersion | None = None
+    error: str | None = None
+
+
+class InMemoryRegistryStore:
+    """Test seam; the MySQL store added later implements the same operations."""
+
+    def __init__(self, current: RegistrySnapshot):
+        self.current = current
+        self.drafts: dict[str, RegistryComponentDraft] = {}
+        self.versions: dict[str, list[RegistryComponentVersion]] = {}
+        self.test_runs: dict[str, list[dict]] = {}
+
+    def save_draft(self, draft):
+        self.drafts[draft.component_id] = draft
+
+    def get_draft(self, component_id):
+        return self.drafts.get(component_id)
+
+    def current_snapshot(self):
+        return self.current
+
+    def versions_for(self, component_id):
+        return self.versions.get(component_id, [])
+
+    def apply(self, version, snapshot):
+        self.versions.setdefault(version.component_id, []).append(version)
+        self.current = snapshot
+
+    def list_drafts(self):
+        return list(self.drafts.values())
+
+    def save_test_run(self, component_id, result):
+        run = {"test_id": uuid.uuid4().hex, "component_id": component_id, "status": "passed" if result.get("ok") else "failed", "result": result}
+        self.test_runs.setdefault(component_id, []).insert(0, run)
+
+    def test_runs_for(self, component_id):
+        return self.test_runs.get(component_id, [])
+
+
+class MySQLRegistryStore:
+    def save_draft(self, draft: RegistryComponentDraft) -> None:
+        row = AGIRegistryComponent.find_one_by(component_id=draft.component_id)
+        payload = json.dumps(draft.model_dump(), ensure_ascii=False)
+        if row:
+            if not row.update(component_type=draft.component_type, origin=draft.origin, name=draft.name, status="draft", draft_json=payload):
+                persisted = AGIRegistryComponent.find_one_by(component_id=draft.component_id)
+                same_payload = bool(persisted and persisted.draft_json and json.loads(persisted.draft_json) == draft.model_dump())
+                if not same_payload:
+                    raise RuntimeError("registry_draft_write_failed")
+        elif AGIRegistryComponent(component_id=draft.component_id, component_type=draft.component_type, origin=draft.origin, name=draft.name, draft_json=payload).save() < 0:
+            raise RuntimeError("registry_draft_write_failed")
+
+    def get_draft(self, component_id: str):
+        row = AGIRegistryComponent.find_one_by(component_id=component_id)
+        return RegistryComponentDraft.model_validate_json(row.draft_json) if row and row.draft_json else None
+
+    def current_snapshot(self):
+        row = AGIRegistrySnapshot.find_one_by(is_current=1, order_by="created_at", order="DESC")
+        if row:
+            return RegistrySnapshot.model_validate_json(row.versions_json)
+        from AGI.registry.runtime import build_code_default_snapshot
+        return build_code_default_snapshot()
+
+    def versions_for(self, component_id: str):
+        rows = AGIRegistryVersion.find_by(component_id=component_id, order_by="version_number", order="ASC")
+        return [RegistryComponentVersion.model_validate_json(row.content_json) for row in rows]
+
+    def apply(self, version: RegistryComponentVersion, snapshot: RegistrySnapshot) -> None:
+        db = AGIRegistrySnapshot.get_db_connection()
+        with db.get_connection_for_transaction() as conn:
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "INSERT INTO agi_registry_versions (version_id, component_id, version_number, content_json) VALUES (%s,%s,%s,%s)",
+                        (version.version_id, version.component_id, version.version_number, version.model_dump_json()),
+                    )
+                    cur.execute("UPDATE agi_registry_snapshots SET is_current=0 WHERE is_current=1")
+                    cur.execute(
+                        "INSERT INTO agi_registry_snapshots (snapshot_id, versions_json, is_current) VALUES (%s,%s,1)",
+                        (snapshot.snapshot_id, snapshot.model_dump_json()),
+                    )
+                    cur.execute("UPDATE agi_registry_components SET status='published' WHERE component_id=%s", (version.component_id,))
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
+    def list_drafts(self):
+        rows = AGIRegistryComponent.get_all(order_by="updated_at", order="DESC")
+        return [RegistryComponentDraft.model_validate_json(row.draft_json) for row in rows if row.draft_json]
+
+    def save_test_run(self, component_id: str, result: dict) -> None:
+        status = "passed" if result.get("ok") else "failed"
+        if AGIRegistryTestRun(test_id=uuid.uuid4().hex, component_id=component_id, result_json=json.dumps(result, ensure_ascii=False), status=status).save() < 0:
+            raise RuntimeError("registry_test_run_write_failed")
+
+    def test_runs_for(self, component_id: str):
+        rows = AGIRegistryTestRun.find_by(component_id=component_id, order_by="created_at", order="DESC", limit=20)
+        return [{"test_id": row.test_id, "component_id": row.component_id, "status": row.status, "result": json.loads(row.result_json), "created_at": row.created_at.isoformat() if row.created_at else None} for row in rows]
+
+
+class RegistryService:
+    def __init__(self, store: InMemoryRegistryStore, runtime):
+        self.store = store
+        self.runtime = runtime
+
+    def save_draft(self, draft: RegistryComponentDraft) -> RegistryComponentDraft:
+        errors = validate_draft(draft, self._published_lookup())
+        if errors and draft.component_type != "skill":
+            raise ValueError(errors[0].code)
+        self.store.save_draft(draft)
+        return draft
+
+    def create_user_draft(self, component_type: str, name: str) -> RegistryComponentDraft:
+        templates = {
+            "prompt": {"content": "", "scope": {"route": "chat"}},
+            "skill": {"input_schema": {"type": "object"}, "output_schema": {"type": "object"}, "steps": [], "failure_policy": "stop", "test_cases": []},
+        }
+        if component_type not in templates:
+            raise ValueError("component_type_not_creatable")
+        draft = RegistryComponentDraft(
+            component_id=f"{component_type}-{uuid.uuid4().hex[:12]}", component_type=component_type,
+            origin="user", name=name.strip(), config=templates[component_type],
+        )
+        self.store.save_draft(draft)
+        return draft
+
+    def get_draft(self, component_id: str) -> RegistryComponentDraft | None:
+        return self.store.get_draft(component_id)
+
+    def get_current_snapshot(self) -> RegistrySnapshot:
+        return self.store.current_snapshot()
+
+    def list_components(self) -> list[RegistryComponentDraft]:
+        merged = {item.component_id: item for item in self.store.current_snapshot().components}
+        merged.update({item.component_id: item for item in self.store.list_drafts()})
+        return list(merged.values())
+
+    def list_versions(self, component_id: str) -> list[RegistryComponentVersion]:
+        return self.store.versions_for(component_id)
+
+    def version_diffs(self, component_id: str) -> list[dict]:
+        versions = self.list_versions(component_id)
+        result = []
+        for previous, current in zip(versions, versions[1:]):
+            before = json.dumps(previous.config, ensure_ascii=False, indent=2, sort_keys=True).splitlines()
+            after = json.dumps(current.config, ensure_ascii=False, indent=2, sort_keys=True).splitlines()
+            result.append({
+                "from_version": previous.version_number,
+                "to_version": current.version_number,
+                "diff": "\n".join(difflib.unified_diff(before, after, fromfile=f"版本 {previous.version_number}", tofile=f"版本 {current.version_number}", lineterm="")),
+            })
+        return result
+
+    def test_draft(self, component_id: str):
+        from AGI.registry.validation import safe_draft_test
+        draft = self.get_draft(component_id)
+        if draft is None:
+            return {"ok": False, "errors": [{"code": "draft_not_found", "message": "草稿不存在。"}]}
+        result = safe_draft_test(draft, self._published_lookup())
+        self.store.save_test_run(component_id, result)
+        return result
+
+    def list_test_runs(self, component_id: str):
+        return self.store.test_runs_for(component_id)
+
+    def copy_system_component(self, component_id: str) -> RegistryComponentDraft | None:
+        source = self.get_draft(component_id) or next((item for item in self.get_current_snapshot().components if item.component_id == component_id), None)
+        if source is None or source.origin != "system" or source.component_type in ("trace", "storage"):
+            return None
+        copied = RegistryComponentDraft(
+            component_id=f"{component_id}-copy-{uuid.uuid4().hex[:8]}", component_type=source.component_type,
+            origin="user", name=f"{source.name} 副本", config=source.config,
+        )
+        self.store.save_draft(copied)
+        return copied
+
+    def ensure_initial_drafts(self) -> None:
+        if self.get_draft("chinese-writing") is None:
+            self.store.save_draft(RegistryComponentDraft(
+                component_id="chinese-writing", component_type="prompt", origin="user", name="我的中文写作助手",
+                config={"content": "请使用清晰、自然、简洁的中文表达。", "scope": {"route": "chat"}},
+            ))
+
+    def publish(self, component_id: str) -> PublishResult:
+        draft = self.get_draft(component_id)
+        if draft is None:
+            return PublishResult(applied=False, error="draft_not_found")
+        errors = validate_draft(draft, self._published_lookup(excluding=component_id))
+        if errors:
+            return PublishResult(applied=False, error=errors[0].code)
+        version = RegistryComponentVersion(**draft.model_dump(), version_id=uuid.uuid4().hex, version_number=len(self.store.versions_for(component_id)) + 1)
+        current = self.store.current_snapshot()
+        components = [item for item in current.components if item.component_id != component_id] + [draft]
+        component_versions = {item.component_id: current.component_versions.get(item.component_id, "code-default") for item in current.components}
+        component_versions[component_id] = version.version_id
+        snapshot = RegistrySnapshot(snapshot_id=uuid.uuid4().hex, components=tuple(components), component_versions=component_versions)
+        try:
+            self.runtime.load(snapshot)
+        except Exception:
+            return PublishResult(applied=False, error="runtime_load_failed")
+        try:
+            self.store.apply(version, snapshot)
+        except Exception:
+            self.runtime.load(current)
+            return PublishResult(applied=False, error="registry_commit_failed")
+        return PublishResult(applied=True, snapshot=snapshot, version=version)
+
+    def rollback(self, component_id: str, version_id: str) -> PublishResult:
+        version = next((item for item in self.store.versions_for(component_id) if item.version_id == version_id), None)
+        if version is None:
+            return PublishResult(applied=False, error="version_not_found")
+        self.store.save_draft(RegistryComponentDraft(**version.model_dump(exclude={"version_id", "version_number"})))
+        return self.publish(component_id)
+
+    def _published_lookup(self, excluding: str | None = None) -> dict[tuple[str, str], object]:
+        return {(item.component_type, item.component_id): item for item in self.store.current_snapshot().components if item.component_id != excluding}

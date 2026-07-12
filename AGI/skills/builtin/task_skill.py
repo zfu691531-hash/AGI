@@ -26,17 +26,18 @@ class TaskSkill(BaseSkill):
                 success=False,
             )
 
-        task = self.task_service.create_task(
+        task = self.task_service.create_suggestion(
             user_id=context.user_id,
             session_uuid=context.session_uuid,
             title=title,
             source_text=context.user_input,
+            source_message_uuid=context.message_uuid,
         )
         return SkillResult(
             skill_name=self.name,
-            title="待办",
-            content=f"已保存待办：{task.get('title')}",
-            data={"task": task},
+            title="待办建议",
+            content=f"我建议把“{task.get('title')}”加入任务；请先确认。",
+            data={"task_suggestion": {key: task.get(key) for key in ("task_uuid", "title", "status", "next_step")}},
         )
 
     @staticmethod

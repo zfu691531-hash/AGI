@@ -29,7 +29,37 @@ export interface Message {
   content: string;
   content_type?: string;
   status?: string;
+  duration_ms?: number;
   created_at?: string;
+  runtime?: AnswerRuntime | null;
+}
+
+export interface AnswerRuntime {
+  route?: string;
+  provider?: string;
+  model?: string;
+  duration_ms?: number;
+  sources: SkillSource[];
+  steps: SkillRun[];
+  desktop_action?: Record<string, unknown> | null;
+  registry?: RegistryTrace;
+  error?: string;
+}
+
+export interface RegistryTrace {
+  snapshot_id?: string;
+  component_versions?: Record<string, string>;
+  prompt_versions?: Record<string, string>;
+}
+
+export interface RunRecord extends Message { message_uuid: string; runtime: AnswerRuntime; }
+export interface RunRecordPage { items: RunRecord[]; total: number; }
+export interface RunRecordFilters { status?: 'success' | 'failed'; route?: string; source?: boolean; steps?: boolean; session_uuid?: string; limit?: number; offset?: number; }
+
+export interface ChatAnswer extends Message {
+  role: 'assistant';
+  loading?: boolean;
+  error?: string;
 }
 
 export interface DrawingOutput {
@@ -175,8 +205,19 @@ export interface Note {
 export interface Task {
   task_uuid: string;
   title: string;
-  status: 'open' | 'done';
+  status: 'pending_confirmation' | 'in_progress' | 'scheduled' | 'completed' | 'failed';
   session_uuid?: string;
   source_text?: string;
+  metadata: { next_step?: string; failure_reason?: string; suggested_by?: 'chat' | 'manual' };
   created_at?: string;
 }
+
+export interface SophieSettingsValues {
+  answer_density: 'brief' | 'balanced' | 'detailed';
+  network_policy: 'ask_when_realtime' | 'allow_realtime' | 'block_realtime';
+  location_access: 'ask' | 'deny';
+  desktop_permission_mode: 'unset' | 'auto_read_write' | 'confirm_writes' | 'confirm_all';
+  notifications: 'off' | 'on';
+  data_retention: 'standard' | 'minimal';
+}
+export interface SophieSettingsResponse { settings: SophieSettingsValues; source: 'persisted' | 'fallback'; capabilities: Record<string, { status: 'active' | 'planned'; message: string }>; }

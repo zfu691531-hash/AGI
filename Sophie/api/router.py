@@ -5,14 +5,20 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from AGI.api.dependencies import get_current_user_id
+from AGI.api.dependencies import get_sophie_local_user_id
 from AGI.models.schemas import ChatRequest
 from AGI.services.chat_service import AGIChatService
 from Base.Repository.base.connectionManager import ConnectionManager
 from Sophie.observability.runtime_monitor import runtime_monitor
+from Sophie.settings.schemas import SophieSettingsUpdate
+from Sophie.settings.service import MySQLSophieSettingsStore, SettingsStoreError, SophieSettingsService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sophie", tags=["Sophie"])
+
+
+def get_sophie_settings_service() -> SophieSettingsService:
+    return SophieSettingsService(store=MySQLSophieSettingsStore())
 
 
 class SophieCommandRequest(BaseModel):
@@ -61,7 +67,7 @@ def _connection_is_ready(key: str) -> bool:
 
 
 @router.post("/commands")
-def command(req: SophieCommandRequest, user_id: str = Depends(get_current_user_id)):
+def command(req: SophieCommandRequest, user_id: str = Depends(get_sophie_local_user_id)):
     runtime_monitor.record("api", "command.received", details={"has_session": bool(req.session_uuid)})
     try:
         data = AGIChatService().chat(
@@ -82,15 +88,35 @@ def command(req: SophieCommandRequest, user_id: str = Depends(get_current_user_i
 
 
 @router.post("/wake")
-def wake(user_id: str = Depends(get_current_user_id)):
+def wake(user_id: str = Depends(get_sophie_local_user_id)):
     return {"data": {"state": "awake", "wake_phrase": "嘿，苏菲"}}
 
 
 @router.get("/diagnostics")
-def diagnostics(limit: int = 50, user_id: str = Depends(get_current_user_id)):
+def diagnostics(limit: int = 50, user_id: str = Depends(get_sophie_local_user_id)):
     return {
         "data": {
             "status": runtime_monitor.status(),
             "events": runtime_monitor.list_events(limit=limit),
         }
     }
+
+
+@router.get("/settings")
+def get_settings(
+    user_id: str = Depends(get_sophie_local_user_id),
+    service: SophieSettingsService = Depends(get_sophie_settings_service),
+):
+    return {"data": service.get(user_id).model_dump()}
+
+
+@router.put("/settings")
+def update_settings(
+    request: SophieSettingsUpdate,
+    user_id: str = Depends(get_sophie_local_user_id),
+    service: SophieSettingsService = Depends(get_sophie_settings_service),
+):
+    try:
+        return {"data": service.update_partial(user_id, request).model_dump()}
+    except SettingsStoreError as exc:
+        raise HTTPException(status_code=503, detail="设置保存失败，请稍后重试。") from exc

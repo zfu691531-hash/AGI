@@ -12,12 +12,15 @@ from AGI.config import agi_settings, get_agi_allowed_origins
 from AGI.db import init_agi_tables, register_agi_connection
 from AGI.models.vdb import AGIMemoryVector
 from AGI.stores.redis_short_memory import RedisShortMemoryStore
+from AGI.registry.runtime import load_current_nonfatal, registry_runtime
+from AGI.registry.service import MySQLRegistryStore
 from Base.Api.authApi import register_auth_router
 from Base.Config.logConfig import setup_logging
 from Sophie.api import router as sophie_router
 
 setup_logging()
 logger = logging.getLogger(__name__)
+SOPHIE_HOST = "127.0.0.1"
 
 
 def _check_milvus_collection(timeout_seconds: float) -> None:
@@ -52,6 +55,8 @@ def _check_milvus_collection(timeout_seconds: float) -> None:
 async def lifespan(app: FastAPI):
     register_agi_connection()
     init_agi_tables()
+    if not load_current_nonfatal(registry_runtime, MySQLRegistryStore()):
+        logger.warning("Sophie Registry unavailable; using code-default runtime snapshot")
 
     redis_store = RedisShortMemoryStore()
     if redis_store.enabled:
@@ -81,4 +86,4 @@ app.include_router(sophie_router)
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app=app, host="0.0.0.0", port=8020)
+    uvicorn.run(app=app, host=SOPHIE_HOST, port=8020)

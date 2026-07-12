@@ -72,8 +72,10 @@ def init_agi_tables() -> None:
     from AGI.models.db.memory import AGIMemoryItem
     from AGI.models.db.message import AGIMessage
     from AGI.models.db.productivity import AGINote, AGITask
+    from AGI.models.db.registry import AGIRegistryComponent, AGIRegistrySnapshot, AGIRegistryTestRun, AGIRegistryVersion
     from AGI.models.db.session import AGISession
     from AGI.models.db.skill import AGISkillRun
+    from AGI.models.db.sophie_settings import AGISophieSettings
 
     for model in (
         AGISession,
@@ -86,6 +88,11 @@ def init_agi_tables() -> None:
         AGIDocumentChunk,
         AGINote,
         AGITask,
+        AGIRegistryComponent,
+        AGIRegistryVersion,
+        AGIRegistrySnapshot,
+        AGIRegistryTestRun,
+        AGISophieSettings,
     ):
         ok = model.create_table()
         if not ok:

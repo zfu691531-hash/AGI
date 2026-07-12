@@ -7,10 +7,15 @@ import type {
   Message,
   Note,
   RecalledMemory,
+  RunRecord,
+  RunRecordFilters,
+  RunRecordPage,
   Session,
   SkillRun,
   SkillSource,
   SophieDiagnostics,
+  SophieSettingsResponse,
+  SophieSettingsValues,
   StreamChatRequest,
   Task,
 } from '../types';
@@ -36,17 +41,32 @@ async function request<T>(path: string, options: RequestInit = {}, retry = true)
   const token = getAccessToken();
   const headers = new Headers(options.headers || {});
   headers.set('Content-Type', 'application/json');
-  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const isSophieRequest = path.startsWith('/agi') || path.startsWith('/sophie');
+  if (token && !isSophieRequest) headers.set('Authorization', `Bearer ${token}`);
 
   const res = await fetch(path, { ...options, headers });
   if (res.status === 401 && retry && (await refreshToken())) {
     return request<T>(path, options, false);
   }
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(text || res.statusText);
+    throw new Error(await normalizeApiError(res));
   }
   return res.json();
+}
+
+export async function normalizeApiError(response: Response): Promise<string> {
+  const text = await response.text();
+  if (text) {
+    try {
+      const payload = JSON.parse(text) as { detail?: string; message?: string };
+      if (typeof payload.detail === 'string') return payload.detail;
+      if (typeof payload.message === 'string') return payload.message;
+    } catch {
+      return text;
+    }
+    return text;
+  }
+  return response.statusText || '请求失败';
 }
 
 export async function refreshToken() {
@@ -119,6 +139,19 @@ export async function listMessages(sessionUuid: string) {
   return res.data;
 }
 
+export async function listRunRecords(filters: RunRecordFilters = {}) {
+  const query = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => { if (value !== undefined) query.set(key, String(value)); });
+  const suffix = query.size ? `?${query.toString()}` : '';
+  const res = await request<ApiEnvelope<RunRecordPage>>(`/agi/runs${suffix}`);
+  return res.data;
+}
+
+export async function getRunRecord(messageUuid: string) {
+  const res = await request<ApiEnvelope<RunRecord>>(`/agi/runs/${encodeURIComponent(messageUuid)}`);
+  return res.data;
+}
+
 export async function chat(message: string, session_uuid?: string) {
   const res = await request<ApiEnvelope<{
     session_uuid: string;
@@ -139,25 +172,40 @@ export async function chat(message: string, session_uuid?: string) {
 export async function streamChat(
   body: StreamChatRequest,
   onEvent: (event: string, payload: any) => void,
-  retry = true
 ) {
-  const token = getAccessToken();
   const res = await fetch('/agi/chat/stream', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(body),
   });
-  if (res.status === 401 && retry && (await refreshToken())) {
-    return streamChat(body, onEvent, false);
-  }
-  if (!res.ok || !res.body) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await normalizeApiError(res));
+  if (!res.body) throw new Error('服务器没有返回流式响应');
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
+  let terminalEvent: 'message_end' | 'error' | 'eof' = 'eof';
+
+  const emitFrame = (chunk: string) => {
+    const lines = chunk.split('\n');
+    const event = lines.find((line) => line.startsWith('event:'))?.slice(6).trim() || 'message';
+    const dataLines = lines.filter((line) => line.startsWith('data:'));
+    if (dataLines.length === 0) return false;
+    try {
+      const payload = JSON.parse(dataLines.map((line) => line.slice(5).trim()).join('\n'));
+      onEvent(event, payload);
+    } catch {
+      throw new Error('流式响应格式错误，请重试。');
+    }
+    if (event === 'message_end' || event === 'error') {
+      terminalEvent = event;
+      return true;
+    }
+    return false;
+  };
+
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -165,13 +213,16 @@ export async function streamChat(
     const chunks = buffer.split('\n\n');
     buffer = chunks.pop() || '';
     for (const chunk of chunks) {
-      const lines = chunk.split('\n');
-      const event = lines.find((line) => line.startsWith('event:'))?.slice(6).trim() || 'message';
-      const dataLine = lines.find((line) => line.startsWith('data:'));
-      if (!dataLine) continue;
-      onEvent(event, JSON.parse(dataLine.slice(5).trim()));
+      if (!chunk.trim()) continue;
+      if (emitFrame(chunk)) {
+        await reader.cancel();
+        return { terminalEvent };
+      }
     }
   }
+  buffer += decoder.decode();
+  if (buffer.trim()) emitFrame(buffer);
+  return { terminalEvent };
 }
 
 export async function createDrawing(prompt: string, session_uuid?: string) {
@@ -235,16 +286,31 @@ export async function createNote(body: { title: string; content: string; session
   return res.data;
 }
 
-export async function listTasks(status?: 'open' | 'done') {
+export async function listTasks(status?: Task['status']) {
   const query = status ? `?status=${status}` : '';
   const res = await request<ApiEnvelope<Task[]>>(`/agi/tasks${query}`);
   return res.data;
 }
 
-export async function createTask(body: { title: string; session_uuid?: string; source_text?: string }) {
+export async function createTask(body: { title: string; next_step?: string }) {
   const res = await request<ApiEnvelope<Task>>('/agi/tasks', {
     method: 'POST',
     body: JSON.stringify(body),
   });
+  return res.data;
+}
+
+export async function updateTask(taskUuid: string, body: { status: Task['status'] | 'dismissed'; next_step?: string; failure_reason?: string }) {
+  const res = await request<ApiEnvelope<Task>>(`/agi/tasks/${encodeURIComponent(taskUuid)}`, { method: 'PATCH', body: JSON.stringify(body) });
+  return res.data;
+}
+
+export async function getSophieSettings() {
+  const res = await request<ApiEnvelope<SophieSettingsResponse>>('/sophie/settings');
+  return res.data;
+}
+
+export async function saveSophieSettings(body: Partial<SophieSettingsValues>) {
+  const res = await request<ApiEnvelope<SophieSettingsResponse>>('/sophie/settings', { method: 'PUT', body: JSON.stringify(body) });
   return res.data;
 }

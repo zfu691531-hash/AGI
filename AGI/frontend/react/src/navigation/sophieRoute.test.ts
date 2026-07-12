@@ -1,0 +1,23 @@
+import { describe, expect, it } from 'vitest';
+import { parseSophieRoute } from './sophieRoute';
+
+describe('parseSophieRoute', () => {
+  it.each([
+    ['/', { kind: 'chat' }],
+    ['/agent', { kind: 'agent-home' }],
+    ['/agent/guide', { kind: 'agent-guide' }],
+    ['/agent/components/prompt', { kind: 'component-collection', componentType: 'prompt' }],
+    ['/agent/components/prompt/default-chat', { kind: 'component-detail', componentType: 'prompt', componentId: 'default-chat' }],
+    ['/agent/components/prompt/chinese-writing/history', { kind: 'component-history', componentType: 'prompt', componentId: 'chinese-writing' }],
+    ['/tasks', { kind: 'tasks' }],
+    ['/runs', { kind: 'runs' }],
+    ['/runs/message-1', { kind: 'run-detail', messageId: 'message-1' }],
+    ['/settings', { kind: 'settings' }],
+  ])('parses %s', (pathname, expected) => {
+    expect(parseSophieRoute(pathname)).toEqual(expected);
+  });
+
+  it('falls back to chat for unsupported paths', () => {
+    expect(parseSophieRoute('/unknown')).toEqual({ kind: 'chat' });
+  });
+});

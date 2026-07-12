@@ -98,8 +98,6 @@ class SophieLauncher:
         self._require_local_assets()
         docker = self._require_command("docker")
         self._require_command("ollama")
-        self._require_command("pnpm")
-        self._require_command("node", "缺少 Node.js。请先安装 Node.js 后重试。")
 
         self._require_success([docker, "info"], "Docker Desktop 尚未运行")
         self._require_success([docker, "compose", "version"], "Docker Compose 不可用")
@@ -144,9 +142,11 @@ class SophieLauncher:
                 self._wait_for_url(BACKEND_HEALTH_URL, backend, "Sophie 后端")
 
             if not self._url_is_ready(FRONTEND_URL):
+                self._require_command("node", "缺少 Node.js。请先安装 Node.js 后重试。")
+                package_command = self.frontend_package_command()
                 frontend = self.spawner(
-                    [
-                        self._require_command("pnpm"),
+                    package_command
+                    + [
                         "dev",
                         "--host",
                         "127.0.0.1",
@@ -214,6 +214,18 @@ class SophieLauncher:
         for path, message in required.items():
             if not path.exists():
                 raise StartupError(message)
+
+    def frontend_package_command(self) -> list[str]:
+        pnpm = self.which("pnpm")
+        if pnpm:
+            return [pnpm]
+        corepack = self.which("corepack")
+        if corepack:
+            return [corepack, "pnpm"]
+        raise StartupError(
+            "缺少前端包管理器。请启用 Node.js 自带的 Corepack，"
+            "或按 pnpm 官方说明安装 pnpm 后重试。"
+        )
 
     def _require_command(self, name: str, missing_message: str | None = None) -> str:
         path = self.which(name)
