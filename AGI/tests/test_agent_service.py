@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import threading
 from types import SimpleNamespace
 
@@ -20,6 +21,23 @@ def draft(**changes):
     }
     values.update(changes)
     return AgentDraft(**values)
+
+
+def test_create_draft_generates_readable_bounded_slug_with_random_suffix():
+    service = AgentService(InMemoryAgentStore(), AgentRuntime())
+
+    created = service.create_draft("My Writing Helper")
+    long_name = service.create_draft("A" * 100)
+
+    assert re.fullmatch(r"my-writing-helper-[a-f0-9]{12}", created.agent_id)
+    assert re.fullmatch(r"[a-z0-9][a-z0-9-]{2,99}", long_name.agent_id)
+    assert len(long_name.agent_id) <= 100
+
+
+def test_create_draft_uses_nonempty_fallback_slug_for_chinese_name():
+    created = AgentService(InMemoryAgentStore(), AgentRuntime()).create_draft("写作助手")
+
+    assert re.fullmatch(r"agent-[a-f0-9]{12}", created.agent_id)
 
 
 def test_publish_pins_exact_component_versions():

@@ -2,10 +2,11 @@ import os
 
 os.environ.setdefault("OPENAI_API_KEY", "test")
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from AGI.agents.runtime import AgentRuntime
+from AGI.agents.schemas import AgentDraft
 from AGI.agents.service import AgentService, InMemoryAgentStore
 from AGI.api.dependencies import get_sophie_local_user_id
 
@@ -18,6 +19,7 @@ def client(component_versions=None):
     app.include_router(router, prefix="/agi")
     app.dependency_overrides[get_sophie_local_user_id] = lambda: "sophie-local-user"
     app.dependency_overrides[get_agent_service] = lambda: service
+    app.state.agent_service = service
     return TestClient(app)
 
 
@@ -89,5 +91,46 @@ def test_agent_api_maps_publish_and_rollback_failures_to_409():
 def test_agent_router_is_registered_under_main_agi_router():
     from AGI.api.router import router
 
-    paths = {route.path for route in router.routes}
-    assert "/agi/agents" in paths
+    registered = {(method, route.path) for route in router.routes for method in route.methods}
+    assert {
+        ("GET", "/agi/agents"),
+        ("POST", "/agi/agents"),
+        ("GET", "/agi/agents/{agent_id}"),
+        ("PUT", "/agi/agents/{agent_id}/draft"),
+        ("POST", "/agi/agents/{agent_id}/test"),
+        ("POST", "/agi/agents/{agent_id}/publish"),
+        ("GET", "/agi/agents/{agent_id}/versions"),
+        ("POST", "/agi/agents/{agent_id}/rollback/{version_id}"),
+    } <= registered
+
+
+def test_agent_api_requires_local_user_gate():
+    from AGI.api.agent_router import get_agent_service, router
+
+    app = FastAPI()
+    app.include_router(router, prefix="/agi")
+    app.dependency_overrides[get_agent_service] = lambda: AgentService(InMemoryAgentStore(), AgentRuntime())
+
+    def reject_user():
+        raise HTTPException(403, "Local user required")
+
+    app.dependency_overrides[get_sophie_local_user_id] = reject_user
+    assert TestClient(app).get("/agi/agents").status_code == 403
+
+
+def test_agent_api_create_rejects_extra_fields_and_blank_names():
+    api = client()
+    assert api.post("/agi/agents", json={"name": "Agent", "description": "not accepted"}).status_code == 422
+    assert api.post("/agi/agents", json={"name": "   "}).status_code == 422
+
+
+def test_agent_api_test_maps_stale_invalid_components_to_422():
+    api = client()
+    created = api.post("/agi/agents", json={"name": "Agent"}).json()["data"]
+    created["prompt_version_ids"] = ["deleted-prompt"]
+    api.app.state.agent_service.store.save_draft(AgentDraft.model_validate(created))
+
+    response = api.post(f"/agi/agents/{created['agent_id']}/test")
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Invalid component version reference"

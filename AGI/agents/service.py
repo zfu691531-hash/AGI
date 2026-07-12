@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from threading import Lock, RLock
@@ -12,6 +13,12 @@ from AGI.models.db.registry import AGIRegistryVersion
 
 def _fingerprint(draft: AgentDraft) -> str:
     return hashlib.sha256(draft.model_dump_json().encode()).hexdigest()
+
+
+def _agent_id_from_name(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-") or "agent"
+    suffix = uuid.uuid4().hex[:12]
+    return f"{slug[:87].rstrip('-') or 'agent'}-{suffix}"
 
 
 class AgentStore(Protocol):
@@ -147,7 +154,7 @@ class AgentService:
 
     def create_draft(self, name: str, agent_id: str | None = None) -> AgentDraft:
         draft = AgentDraft(
-            agent_id=agent_id or f"agent-{uuid.uuid4().hex[:12]}", name=name.strip(),
+            agent_id=agent_id or _agent_id_from_name(name), name=name.strip(),
             personality={"instructions": "请清晰、准确地帮助用户。"}, test_cases=("基础对话",),
         )
         with self._lock_for(draft.agent_id):
