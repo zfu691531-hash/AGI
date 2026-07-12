@@ -1,14 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from AGI.agents.runtime import AgentRuntime
+from AGI.agents.runtime import agent_runtime
 from AGI.agents.schemas import AgentDraft
 from AGI.agents.service import AgentService, MySQLAgentStore
 from AGI.api.dependencies import get_sophie_local_user_id
 
 
 router = APIRouter(prefix="/agents", tags=["Sophie Agents"])
-agent_runtime = AgentRuntime()
 
 
 class AgentCreateRequest(BaseModel):

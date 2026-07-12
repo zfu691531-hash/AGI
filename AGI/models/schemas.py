@@ -10,6 +10,7 @@ class SessionCreateRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1)
+    agent_id: Optional[str] = Field(None, max_length=100)
     session_uuid: Optional[str] = None
     model_type: str = "qwen"
     model_name: Optional[str] = None

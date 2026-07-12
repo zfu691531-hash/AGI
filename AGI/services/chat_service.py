@@ -11,7 +11,9 @@ from typing import Generator
 
 from AGI.models.db.message import AGIMessage
 from AGI.models.schemas import ChatRequest
+from AGI.agents.runtime import agent_runtime
 from AGI.providers.provider_factory import create_chat_provider
+from AGI.services.agent_runtime import AgentRequestRuntime
 from AGI.services.memory_service import AGIMemoryService
 from AGI.services.session_service import AGISessionService
 from AGI.skills.core.base import SkillContext
@@ -38,11 +40,15 @@ class AGIChatService:
         self.skill_registry = build_default_skill_registry()
         self.skill_router = SkillRouter(self.skill_registry)
         self.skill_executor = SkillExecutor(self.skill_registry)
+        self.agent_request_runtime = AgentRequestRuntime(agent_runtime)
         self.registry_snapshot = registry_runtime.pin_request()
         self.registry_trace = self._registry_trace(self.registry_snapshot)
 
     def chat(self, user_id: str, req: ChatRequest) -> dict:
         started = time.time()
+        snapshot = registry_runtime.pin_request()
+        resolved_agent = self.agent_request_runtime.resolve(req.agent_id, snapshot)
+        registry_trace = self._registry_trace(snapshot)
         session = self.session_service.get_or_create(user_id, req.session_uuid, model_name=req.model_name)
         user_message = self._save_message(session.session_uuid, user_id, "user", req.message)
         self.memory_service.save_message_to_short_memory(user_message)
@@ -64,6 +70,8 @@ class AGIChatService:
                 direct=direct,
                 req=req,
                 started=started,
+                registry_trace=registry_trace,
+                agent_trace=resolved_agent.trace,
             )
 
         chat_provider, fallback_provider = self._providers_for_decision(decision)
@@ -73,6 +81,7 @@ class AGIChatService:
             user_message.message_uuid,
             req,
             is_online_search=decision.requires_online,
+            allowed_skill_ids=resolved_agent.skill_component_ids if resolved_agent.agent_version else None,
         )
         skill_context = SkillPromptComposer.format_skill_context(skill_results)
         sources = self._collect_sources(skill_results)
@@ -85,11 +94,16 @@ class AGIChatService:
             include_long_memory=False,
         )
         messages = self._apply_registry_prompts(
-            messages, self.registry_snapshot, decision,
+            messages, snapshot, decision,
             provider=self._provider_name(chat_provider), model=chat_provider.model_name,
+            agent_id=req.agent_id,
+            component_ids=resolved_agent.prompt_component_ids if resolved_agent.agent_version else None,
         )
-        self.registry_trace = self._registry_trace(self.registry_snapshot, prompt_ids=self._matching_prompt_ids(
-            self.registry_snapshot, decision, self._provider_name(chat_provider), chat_provider.model_name,
+        messages = self.agent_request_runtime.apply_to_messages(messages, resolved_agent, snapshot)
+        registry_trace = self._registry_trace(snapshot, prompt_ids=self._matching_prompt_ids(
+            snapshot, decision, self._provider_name(chat_provider), chat_provider.model_name,
+            agent_id=req.agent_id,
+            component_ids=resolved_agent.prompt_component_ids if resolved_agent.agent_version else None,
         ))
         messages = self._prepare_cloud_messages(messages, decision)
         try:
@@ -133,7 +147,8 @@ class AGIChatService:
                     "sources": sources,
                     "steps": [result.to_dict() for result in skill_results],
                     "desktop_action": None,
-                    "registry": self.registry_trace,
+                    "registry": registry_trace,
+                    **resolved_agent.trace,
                 },
             )
             self.memory_service.save_message_to_short_memory(assistant_message)
@@ -151,7 +166,8 @@ class AGIChatService:
                 "route": effective_route,
                 "provider": self._provider_name(chat_provider),
                 "model": chat_provider.model_name,
-                "registry": self.registry_trace,
+                "registry": registry_trace,
+                **resolved_agent.trace,
                 "duration_ms": duration_ms,
             }
         except Exception as exc:
@@ -167,6 +183,9 @@ class AGIChatService:
 
     def stream_chat(self, user_id: str, req: ChatRequest) -> Generator[bytes, None, None]:
         started = time.time()
+        snapshot = registry_runtime.pin_request()
+        resolved_agent = self.agent_request_runtime.resolve(req.agent_id, snapshot)
+        registry_trace = self._registry_trace(snapshot)
         decision = self.sophie_orchestrator.route(req.message)
         if (
             decision.needs_location
@@ -201,6 +220,8 @@ class AGIChatService:
                 direct=direct,
                 req=req,
                 started=started,
+                registry_trace=registry_trace,
+                agent_trace=resolved_agent.trace,
             )
             return
 
@@ -211,6 +232,7 @@ class AGIChatService:
             user_message.message_uuid,
             req,
             is_online_search=decision.requires_online,
+            allowed_skill_ids=resolved_agent.skill_component_ids if resolved_agent.agent_version else None,
         )
         skill_context = SkillPromptComposer.format_skill_context(skill_results)
         sources = self._collect_sources(skill_results)
@@ -223,11 +245,16 @@ class AGIChatService:
             include_long_memory=False,
         )
         messages = self._apply_registry_prompts(
-            messages, self.registry_snapshot, decision,
+            messages, snapshot, decision,
             provider=self._provider_name(chat_provider), model=chat_provider.model_name,
+            agent_id=req.agent_id,
+            component_ids=resolved_agent.prompt_component_ids if resolved_agent.agent_version else None,
         )
-        self.registry_trace = self._registry_trace(self.registry_snapshot, prompt_ids=self._matching_prompt_ids(
-            self.registry_snapshot, decision, self._provider_name(chat_provider), chat_provider.model_name,
+        messages = self.agent_request_runtime.apply_to_messages(messages, resolved_agent, snapshot)
+        registry_trace = self._registry_trace(snapshot, prompt_ids=self._matching_prompt_ids(
+            snapshot, decision, self._provider_name(chat_provider), chat_provider.model_name,
+            agent_id=req.agent_id,
+            component_ids=resolved_agent.prompt_component_ids if resolved_agent.agent_version else None,
         ))
         messages = self._prepare_cloud_messages(messages, decision)
 
@@ -246,6 +273,7 @@ class AGIChatService:
                 "route": decision.route.value,
                 "provider": self._provider_name(chat_provider),
                 "model": chat_provider.model_name,
+                **resolved_agent.trace,
             },
         )
         answer_parts = []
@@ -305,7 +333,8 @@ class AGIChatService:
                     "sources": sources,
                     "steps": [result.to_dict() for result in skill_results],
                     "desktop_action": None,
-                    "registry": self.registry_trace,
+                    "registry": registry_trace,
+                    **resolved_agent.trace,
                 },
             )
             self.memory_service.save_message_to_short_memory(assistant_message)
@@ -319,7 +348,8 @@ class AGIChatService:
                 "provider": self._provider_name(chat_provider),
                 "model": chat_provider.model_name,
                 "duration_ms": duration_ms,
-                "registry": self.registry_trace,
+                "registry": registry_trace,
+                **resolved_agent.trace,
             })
         except Exception as exc:
             logger.error("AGI stream chat failed: %s", exc, exc_info=True)
@@ -416,22 +446,29 @@ class AGIChatService:
     def _apply_registry_prompts(
         messages: list[dict], snapshot: RegistrySnapshot, decision: RouteDecision,
         provider: str | None = None, model: str | None = None,
+        agent_id: str | None = None, component_ids: tuple[str, ...] | None = None,
     ) -> list[dict]:
         composition = compose_prompts(snapshot, RequestScope(
             route=decision.kind.value,
             provider=provider,
             model=model,
             task=decision.kind.value,
-        ))
+            agent=agent_id,
+        ), component_ids=component_ids)
         if not composition.content:
             return messages
         return [{"role": "system", "content": composition.content}, *messages]
 
     @staticmethod
-    def _matching_prompt_ids(snapshot: RegistrySnapshot, decision: RouteDecision, provider: str | None, model: str | None) -> tuple[str, ...]:
+    def _matching_prompt_ids(
+        snapshot: RegistrySnapshot, decision: RouteDecision,
+        provider: str | None, model: str | None,
+        agent_id: str | None = None, component_ids: tuple[str, ...] | None = None,
+    ) -> tuple[str, ...]:
         return compose_prompts(snapshot, RequestScope(
-            route=decision.kind.value, provider=provider, model=model, task=decision.kind.value,
-        )).prompt_ids
+            route=decision.kind.value, provider=provider, model=model,
+            task=decision.kind.value, agent=agent_id,
+        ), component_ids=component_ids).prompt_ids
 
     @staticmethod
     def _prepare_cloud_messages(messages: list[dict], decision: RouteDecision) -> list[dict]:
@@ -459,6 +496,8 @@ class AGIChatService:
         direct: DirectResponse,
         req: ChatRequest,
         started: float,
+        registry_trace: dict,
+        agent_trace: dict,
     ) -> dict:
         voice_reply = self._synthesize_voice_reply(direct.answer, req)
         assistant_message = self._save_message(
@@ -475,7 +514,8 @@ class AGIChatService:
                 "sources": direct.sources,
                 "steps": direct.skill_runs,
                 "desktop_action": direct.desktop_action,
-                "registry": self.registry_trace,
+                "registry": registry_trace,
+                **agent_trace,
             },
         )
         self.memory_service.save_message_to_short_memory(assistant_message)
@@ -494,6 +534,7 @@ class AGIChatService:
             "route": direct.route,
             "provider": direct.provider,
             "duration_ms": int((time.time() - started) * 1000),
+            **agent_trace,
         }
 
     def _stream_direct_chat(
@@ -503,6 +544,8 @@ class AGIChatService:
         direct: DirectResponse,
         req: ChatRequest,
         started: float,
+        registry_trace: dict,
+        agent_trace: dict,
     ) -> Generator[bytes, None, None]:
         assistant_uuid = uuid.uuid4().hex
         yield self._event(
@@ -519,7 +562,8 @@ class AGIChatService:
                 "desktop_action": direct.desktop_action,
                 "route": direct.route,
                 "provider": direct.provider,
-                "registry": self.registry_trace,
+                "registry": registry_trace,
+                **agent_trace,
             },
         )
         yield self._event("content", {"content": direct.answer})
@@ -539,7 +583,8 @@ class AGIChatService:
                 "sources": direct.sources,
                 "steps": direct.skill_runs,
                 "desktop_action": direct.desktop_action,
-                "registry": self.registry_trace,
+                "registry": registry_trace,
+                **agent_trace,
             },
         )
         self.memory_service.save_message_to_short_memory(assistant_message)
@@ -554,7 +599,8 @@ class AGIChatService:
                 "route": direct.route,
                 "provider": direct.provider,
                 "duration_ms": int((time.time() - started) * 1000),
-                "registry": self.registry_trace,
+                "registry": registry_trace,
+                **agent_trace,
             },
         )
 
@@ -610,6 +656,7 @@ class AGIChatService:
         message_uuid: str,
         req: ChatRequest,
         is_online_search: bool = False,
+        allowed_skill_ids: tuple[str, ...] | None = None,
     ):
         context = SkillContext(
             user_id=user_id,
@@ -620,6 +667,9 @@ class AGIChatService:
             is_online_search=is_online_search,
         )
         skill_names = self.skill_router.route(req.message, context=context)
+        if allowed_skill_ids is not None:
+            allowed = set(allowed_skill_ids)
+            skill_names = [name for name in skill_names if name in allowed]
         return self.skill_executor.execute(skill_names, context)
 
     @staticmethod

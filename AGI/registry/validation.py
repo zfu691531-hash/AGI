@@ -36,8 +36,18 @@ def _matches(scope: dict[str, Any], request: RequestScope) -> bool:
     return all(value in (None, "", getattr(request, key, None)) for key, value in scope.items())
 
 
-def compose_prompts(snapshot: RegistrySnapshot, request_scope: RequestScope) -> PromptComposition:
-    prompts = [item for item in snapshot.components if item.component_type == "prompt" and _matches(item.config.get("scope", {}), request_scope)]
+def compose_prompts(
+    snapshot: RegistrySnapshot,
+    request_scope: RequestScope,
+    component_ids: tuple[str, ...] | None = None,
+) -> PromptComposition:
+    allowed = set(component_ids) if component_ids is not None else None
+    prompts = [
+        item for item in snapshot.components
+        if item.component_type == "prompt"
+        and (allowed is None or item.component_id in allowed)
+        and _matches(item.config.get("scope", {}), request_scope)
+    ]
     user_prompts = [item for item in prompts if item.origin == "user"]
     selected = user_prompts or [item for item in prompts if item.origin == "system"]
     return PromptComposition(prompt_ids=tuple(item.component_id for item in selected), content="\n\n".join(item.config["content"] for item in selected))

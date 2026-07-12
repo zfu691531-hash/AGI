@@ -19,3 +19,6 @@ class AgentRuntime:
     def pin(self, agent_id: str) -> AgentVersion:
         with self._lock:
             return self._versions[agent_id].model_copy(deep=True)
+
+
+agent_runtime = AgentRuntime()
