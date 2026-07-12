@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 import uuid
+import logging
 from datetime import datetime, timezone
 from threading import Lock, RLock
 from typing import Protocol
@@ -9,6 +10,10 @@ from typing import Protocol
 from AGI.agents.schemas import AgentDraft, AgentPublishResult, AgentSummary, AgentTestResult, AgentVersion
 from AGI.models.db.agent import AGIAgentProfile, AGIAgentTestRun, AGIAgentVersion
 from AGI.models.db.registry import AGIRegistryVersion
+
+_AGENT_LOCKS: dict[str, RLock] = {}
+_AGENT_LOCKS_GUARD = Lock()
+logger = logging.getLogger(__name__)
 
 
 def _fingerprint(draft: AgentDraft) -> str:
@@ -31,6 +36,7 @@ class AgentStore(Protocol):
     def latest_test_result(self, agent_id: str) -> dict | None: ...
     def apply_version(self, version: AgentVersion) -> None: ...
     def component_version_types(self, version_ids: tuple[str, ...]) -> dict[str, str]: ...
+    def component_version_details(self, version_ids: tuple[str, ...]) -> dict[str, tuple[str, str]]: ...
 
 
 class InMemoryAgentStore:
@@ -71,6 +77,9 @@ class InMemoryAgentStore:
     def component_version_types(self, version_ids):
         return {version_id: self.component_versions[version_id] for version_id in version_ids if version_id in self.component_versions}
 
+    def component_version_details(self, version_ids):
+        return {version_id: (version_id, self.component_versions[version_id]) for version_id in version_ids if version_id in self.component_versions}
+
 
 class MySQLAgentStore:
     def save_draft(self, draft: AgentDraft) -> None:
@@ -91,6 +100,20 @@ class MySQLAgentStore:
     def list_drafts(self):
         return [self._draft_from_profile(row) for row in AGIAgentProfile.get_all(order_by="updated_at", order="DESC") if row.draft_json]
 
+    def published_versions(self) -> list[AgentVersion]:
+        versions = []
+        for row in AGIAgentProfile.find_by(status="published", order_by="updated_at", order="DESC"):
+            if not row.current_version_id:
+                continue
+            try:
+                version = self.get_version(row.current_version_id)
+                if version is None or version.agent_id != row.agent_id:
+                    raise ValueError("published_agent_version_missing")
+                versions.append(version)
+            except Exception as exc:
+                logger.warning("Skipping unrestorable published Agent %s: %s", row.agent_id, exc)
+        return versions
+
     @staticmethod
     def _draft_from_profile(row) -> AgentDraft:
         return AgentDraft.model_validate_json(row.draft_json).model_copy(update={"status": row.status})
@@ -110,8 +133,12 @@ class MySQLAgentStore:
             raise RuntimeError("agent_test_result_write_failed")
 
     def latest_test_result(self, agent_id: str):
-        row = AGIAgentTestRun.find_one_by(agent_id=agent_id, order_by="created_at", order="DESC")
-        return json.loads(row.result_json) if row else None
+        db = AGIAgentTestRun.get_db_connection()
+        rows = db.execute(
+            f"SELECT * FROM {AGIAgentTestRun.get_table_name_with_db()} WHERE agent_id = %s ORDER BY created_at DESC, id DESC LIMIT 1",
+            (agent_id,),
+        )
+        return json.loads(rows[0]["result_json"]) if rows else None
 
     def apply_version(self, version: AgentVersion) -> None:
         db = AGIAgentVersion.get_db_connection()
@@ -144,13 +171,20 @@ class MySQLAgentStore:
                 result[row.version_id] = content["component_type"]
         return result
 
+    def component_version_details(self, version_ids: tuple[str, ...]):
+        result = {}
+        for version_id in version_ids:
+            row = AGIRegistryVersion.find_one_by(version_id=version_id)
+            if row:
+                content = json.loads(row.content_json)
+                result[version_id] = (content["component_id"], content["component_type"])
+        return result
+
 
 class AgentService:
     def __init__(self, store: AgentStore, runtime):
         self.store = store
         self.runtime = runtime
-        self._agent_locks: dict[str, RLock] = {}
-        self._agent_locks_guard = Lock()
 
     def create_draft(self, name: str, agent_id: str | None = None) -> AgentDraft:
         draft = AgentDraft(
@@ -212,7 +246,7 @@ class AgentService:
         version = AgentVersion(
             **version_content, version_id=uuid.uuid4().hex,
             version_number=len(self.store.versions_for(agent_id)) + 1,
-            component_versions={version_id: version_id for version_id in component_ids},
+            component_versions={component_id: version_id for version_id, (component_id, _) in self.store.component_version_details(component_ids).items()},
             published_at=datetime.now(timezone.utc).isoformat(),
         )
         return self._activate(version)
@@ -234,6 +268,8 @@ class AgentService:
         summaries = []
         for draft in self.store.list_drafts():
             versions = self.store.versions_for(draft.agent_id)
+            if draft.status == "published" and not versions:
+                continue
             summaries.append(AgentSummary(
                 agent_id=draft.agent_id, name=draft.name, description=draft.description,
                 avatar=draft.avatar, status=draft.status,
@@ -261,5 +297,5 @@ class AgentService:
         return AgentPublishResult(applied=True, version=version)
 
     def _lock_for(self, agent_id: str) -> RLock:
-        with self._agent_locks_guard:
-            return self._agent_locks.setdefault(agent_id, RLock())
+        with _AGENT_LOCKS_GUARD:
+            return _AGENT_LOCKS.setdefault(agent_id, RLock())

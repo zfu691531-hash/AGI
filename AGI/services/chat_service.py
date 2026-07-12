@@ -22,6 +22,7 @@ from AGI.skills.core.prompt_composer import SkillPromptComposer
 from AGI.skills.core.router import SkillRouter
 from AGI.skills.defaults import build_default_skill_registry
 from AGI.registry.runtime import registry_runtime
+from AGI.registry.service import MySQLRegistryStore
 from AGI.registry.schemas import RegistrySnapshot, RequestScope
 from AGI.registry.validation import compose_prompts
 from Sophie.services.request_orchestrator import DirectResponse, SophieRequestOrchestrator
@@ -40,7 +41,7 @@ class AGIChatService:
         self.skill_registry = build_default_skill_registry()
         self.skill_router = SkillRouter(self.skill_registry)
         self.skill_executor = SkillExecutor(self.skill_registry)
-        self.agent_request_runtime = AgentRequestRuntime(agent_runtime)
+        self.agent_request_runtime = AgentRequestRuntime(agent_runtime, MySQLRegistryStore())
 
     def chat(self, user_id: str, req: ChatRequest) -> dict:
         started = time.time()
@@ -50,6 +51,8 @@ class AGIChatService:
         self.memory_service.save_message_to_short_memory(user_message)
 
         decision = self.sophie_orchestrator.route(req.message)
+        if resolved_agent.agent_version and decision.kind.value in ("weather", "desktop_action"):
+            return self._blocked_agent_capability(session.session_uuid, user_id, resolved_agent.trace, registry_trace)
         direct = self.sophie_orchestrator.handle(
             req.message,
             user_id,
@@ -168,12 +171,18 @@ class AGIChatService:
             }
         except Exception as exc:
             logger.error("AGI chat failed: %s", exc, exc_info=True)
+            failure_runtime = {
+                "route": decision.route.value, "provider": self._provider_name(chat_provider),
+                "model": chat_provider.model_name, "error_code": "cloud_provider_unavailable",
+                "registry": registry_trace, **resolved_agent.trace,
+            }
             self._save_message(
                 session.session_uuid,
                 user_id,
                 "assistant",
                 AI_UNAVAILABLE_MESSAGE,
                 status="failed",
+                runtime=failure_runtime,
             )
             raise
 
@@ -188,6 +197,9 @@ class AGIChatService:
             yield self._event("error", {"code": code, "message": code})
             return
         decision = self.sophie_orchestrator.route(req.message)
+        if resolved_agent.agent_version and decision.kind.value in ("weather", "desktop_action"):
+            yield self._event("error", {"code": "agent_capability_not_allowed", "message": "agent_capability_not_allowed", **resolved_agent.trace})
+            return
         if (
             decision.needs_location
             and req.latitude is None
@@ -362,8 +374,18 @@ class AGIChatService:
                 failure_message,
                 message_uuid=assistant_uuid,
                 status="failed",
+                runtime={
+                    "route": decision.route.value, "provider": self._provider_name(chat_provider),
+                    "model": chat_provider.model_name, "error_code": "cloud_provider_unavailable",
+                    "registry": registry_trace, **resolved_agent.trace,
+                },
             )
-            yield self._event("error", {"message": failure_message, "message_uuid": assistant_uuid, "route": decision.route.value})
+            yield self._event("error", {
+                "code": "cloud_provider_unavailable", "message": failure_message,
+                "message_uuid": assistant_uuid, "route": decision.route.value,
+                "provider": self._provider_name(chat_provider), "model": chat_provider.model_name,
+                "registry": registry_trace, **resolved_agent.trace,
+            })
 
     @staticmethod
     def _event(event_type: str, payload: dict) -> bytes:
@@ -374,7 +396,13 @@ class AGIChatService:
     ) -> tuple[RegistrySnapshot, ResolvedAgent, dict]:
         snapshot = registry_runtime.pin_request()
         resolved_agent = self.agent_request_runtime.resolve(req.agent_id, snapshot)
+        snapshot = resolved_agent.registry_snapshot or snapshot
         return snapshot, resolved_agent, self._registry_trace(snapshot)
+
+    def _blocked_agent_capability(self, session_uuid, user_id, agent_trace, registry_trace):
+        runtime = {"route": "blocked", "provider": None, "model": None, "error_code": "agent_capability_not_allowed", "registry": registry_trace, **agent_trace}
+        message = self._save_message(session_uuid, user_id, "assistant", "agent_capability_not_allowed", status="failed", runtime=runtime)
+        return {"session_uuid": session_uuid, "message_uuid": message.message_uuid, "answer": "agent_capability_not_allowed", **runtime}
 
     @staticmethod
     def _providers_for_decision(decision: RouteDecision):
@@ -494,6 +522,8 @@ class AGIChatService:
                 "这是新闻类请求，只能基于系统上下文中带发布时间的新闻检索条目陈述新闻事实；"
                 "不得补充条目之外的事件、日期、版本或发布状态。"
             )
+        if messages and messages[0].get("role") == "system" and messages[0].get("content", "").startswith("系统安全规则："):
+            return [{**messages[0], "content": f"{instruction['content']}\n{messages[0]['content']}"}, *messages[1:]]
         return [instruction, *messages]
 
     def _complete_direct_chat(

@@ -37,6 +37,12 @@ class InMemoryRegistryStore:
     def versions_for(self, component_id):
         return self.versions.get(component_id, [])
 
+    def version_by_id(self, version_id):
+        return next((version for versions in self.versions.values() for version in versions if version.version_id == version_id), None)
+
+    def versions_by_id(self, version_ids):
+        return {version_id: version for version_id in version_ids if (version := self.version_by_id(version_id)) is not None}
+
     def apply(self, version, snapshot):
         self.versions.setdefault(version.component_id, []).append(version)
         self.current = snapshot
@@ -79,6 +85,13 @@ class MySQLRegistryStore:
     def versions_for(self, component_id: str):
         rows = AGIRegistryVersion.find_by(component_id=component_id, order_by="version_number", order="ASC")
         return [RegistryComponentVersion.model_validate_json(row.content_json) for row in rows]
+
+    def version_by_id(self, version_id: str):
+        row = AGIRegistryVersion.find_one_by(version_id=version_id)
+        return RegistryComponentVersion.model_validate_json(row.content_json) if row else None
+
+    def versions_by_id(self, version_ids):
+        return {version_id: version for version_id in version_ids if (version := self.version_by_id(version_id)) is not None}
 
     def apply(self, version: RegistryComponentVersion, snapshot: RegistrySnapshot) -> None:
         db = AGIRegistrySnapshot.get_db_connection()

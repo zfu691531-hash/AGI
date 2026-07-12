@@ -3,6 +3,7 @@ import json
 import re
 import threading
 from types import SimpleNamespace
+import pytest
 
 from AGI.agents.runtime import AgentRuntime
 from AGI.agents.schemas import AgentDraft, AgentTestResult, AgentVersion
@@ -284,3 +285,60 @@ def test_runtime_pin_returns_deep_copy_during_concurrent_access():
     for thread in threads:
         thread.join()
     assert errors == []
+
+
+def test_two_service_instances_share_the_same_agent_publish_lock():
+    class Store(InMemoryAgentStore):
+        def __init__(self):
+            super().__init__({"prompt-v1": "prompt", "skill-v1": "skill"})
+            self.first_apply = threading.Event()
+            self.release = threading.Event()
+
+        def apply_version(self, version):
+            if not self.first_apply.is_set():
+                self.first_apply.set()
+                self.release.wait(timeout=2)
+            super().apply_version(version)
+
+    store = Store()
+    runtime = AgentRuntime()
+    first = AgentService(store, runtime)
+    second = AgentService(store, runtime)
+    first.save_draft(draft())
+    first.test_draft("writing-agent")
+    results = []
+    threads = [threading.Thread(target=lambda service=service: results.append(service.publish("writing-agent"))) for service in (first, second)]
+    for thread in threads:
+        thread.start()
+    assert store.first_apply.wait(timeout=1)
+    store.release.set()
+    for thread in threads:
+        thread.join(timeout=3)
+    assert len(store.versions["writing-agent"]) == 1
+    assert runtime.pin("writing-agent").version_id == store.versions["writing-agent"][0].version_id
+
+
+def test_agent_name_is_stripped_and_blank_is_rejected():
+    assert AgentDraft.model_validate({**draft().model_dump(), "name": "  写作助手  "}).name == "写作助手"
+    with pytest.raises(ValueError):
+        AgentDraft.model_validate({**draft().model_dump(), "name": "   "})
+
+
+def test_unrestorable_published_draft_is_not_listed_as_published():
+    store = InMemoryAgentStore()
+    store.save_draft(draft(status="published"))
+    assert AgentService(store, AgentRuntime()).list_agents() == []
+
+
+def test_publish_audits_component_id_to_version_id_mapping():
+    class Store(InMemoryAgentStore):
+        def component_version_details(self, version_ids):
+            return {"prompt-v1": ("writing-prompt", "prompt"), "skill-v1": ("news-research", "skill")}
+
+    store = Store({"prompt-v1": "prompt", "skill-v1": "skill"})
+    service = AgentService(store, AgentRuntime())
+    service.save_draft(draft())
+    service.test_draft("writing-agent")
+    assert service.publish("writing-agent").version.component_versions == {
+        "writing-prompt": "prompt-v1", "news-research": "skill-v1",
+    }

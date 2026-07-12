@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class AgentPersonality(BaseModel):
@@ -24,6 +24,14 @@ class AgentDraft(BaseModel):
     prompt_version_ids: tuple[str, ...] = ()
     skill_version_ids: tuple[str, ...] = ()
     test_cases: tuple[str, ...] = Field(min_length=1, max_length=20)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
 
 
 class AgentVersion(AgentDraft):

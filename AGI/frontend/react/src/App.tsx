@@ -56,6 +56,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (route.kind !== 'chat') return;
+    void listAgents().then((items) => {
+      const published = items.filter((agent) => agent.status === 'published');
+      setAgents(published);
+      setSelectedAgentId((current) => current && !published.some((agent) => agent.agent_id === current) ? '' : current);
+    }).catch(() => setAgents([]));
+  }, [route.kind]);
+
+  useEffect(() => {
     void listAgents().then((items) => setAgents(items.filter((agent) => agent.status === 'published'))).catch(() => setAgents([]));
     void getSophieSettings().then((result) => setLocationAllowed(result.settings.location_access === 'ask')).catch(() => setLocationAllowed(true));
     void listSessions().then((items) => {

@@ -14,6 +14,8 @@ from AGI.models.vdb import AGIMemoryVector
 from AGI.stores.redis_short_memory import RedisShortMemoryStore
 from AGI.registry.runtime import load_current_nonfatal, registry_runtime
 from AGI.registry.service import MySQLRegistryStore
+from AGI.agents.runtime import agent_runtime
+from AGI.agents.service import MySQLAgentStore
 from Base.Api.authApi import register_auth_router
 from Base.Config.logConfig import setup_logging
 from Sophie.api import router as sophie_router
@@ -21,6 +23,19 @@ from Sophie.api import router as sophie_router
 setup_logging()
 logger = logging.getLogger(__name__)
 SOPHIE_HOST = "127.0.0.1"
+
+
+def restore_published_agents(store=None, runtime=None) -> int:
+    store = store or MySQLAgentStore()
+    runtime = runtime or agent_runtime
+    restored = 0
+    for version in store.published_versions():
+        try:
+            runtime.load(version)
+            restored += 1
+        except Exception as exc:
+            logger.warning("Published Agent %s could not be restored: %s", version.agent_id, exc)
+    return restored
 
 
 def _check_milvus_collection(timeout_seconds: float) -> None:
@@ -57,6 +72,10 @@ async def lifespan(app: FastAPI):
     init_agi_tables()
     if not load_current_nonfatal(registry_runtime, MySQLRegistryStore()):
         logger.warning("Sophie Registry unavailable; using code-default runtime snapshot")
+    try:
+        restore_published_agents()
+    except Exception as exc:
+        logger.warning("Published Agents could not be restored; specialist Agents unavailable: %s", exc)
 
     redis_store = RedisShortMemoryStore()
     if redis_store.enabled:

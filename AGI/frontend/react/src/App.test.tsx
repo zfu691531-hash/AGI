@@ -236,4 +236,14 @@ describe('focused Sophie app', () => {
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     expect(await screen.findByText('请输入城市')).toBeInTheDocument();
   });
+
+  it('refreshes published agents on returning to chat and clears an unpublished selection', async () => {
+    render(<App />);
+    fireEvent.change(await screen.findByRole('combobox', { name: '选择 Agent' }), { target: { value: 'writing-agent' } });
+    fireEvent.click(screen.getByRole('link', { name: 'Agent' }));
+    agentApi.listAgents.mockResolvedValueOnce([]);
+    fireEvent.click(await screen.findByRole('link', { name: '对话' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '选择 Agent' })).toHaveValue(''));
+    expect(screen.queryByRole('option', { name: '写作助手' })).not.toBeInTheDocument();
+  });
 });
