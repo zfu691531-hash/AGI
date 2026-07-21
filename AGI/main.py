@@ -19,6 +19,7 @@ from AGI.agents.service import MySQLAgentStore
 from Base.Api.authApi import register_auth_router
 from Base.Config.logConfig import setup_logging
 from Sophie.api import router as sophie_router
+from Sophie.knowledge.worker import knowledge_worker
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -84,7 +85,11 @@ async def lifespan(app: FastAPI):
         logger.warning("AGI Redis short memory is unavailable; falling back to MySQL history")
 
     _check_milvus_collection(agi_settings.dependency_check_timeout_seconds)
-    yield
+    knowledge_worker.start()
+    try:
+        yield
+    finally:
+        knowledge_worker.stop()
 
 
 app = FastAPI(title="Sophie Desktop Assistant", version="0.1.0", lifespan=lifespan)

@@ -19,6 +19,7 @@ function mergeRuntime(answer: ChatAnswer, payload: Record<string, any>): AnswerR
     agent_version_id: payload.agent_version_id ?? current.agent_version_id,
     agent_version_number: payload.agent_version_number ?? current.agent_version_number,
     component_versions: payload.component_versions ?? current.component_versions,
+    knowledge: payload.knowledge ?? current.knowledge,
     route: payload.route ?? current.route,
     provider: payload.provider ?? current.provider,
     model: payload.model ?? current.model,
@@ -45,7 +46,7 @@ export function applyStreamEvent(answer: ChatAnswer, event: string, payload: Rec
 }
 
 export function visibleSources(sources: SkillSource[] = []): SkillSource[] {
-  return sources.filter((source) => /^https?:\/\//i.test(source.url || ''));
+  return sources.filter((source) => /^https?:\/\//i.test(source.url || '') || source.source_type === 'knowledge_document');
 }
 
 export function formatRouteSummary(runtime?: AnswerRuntime | null): string {

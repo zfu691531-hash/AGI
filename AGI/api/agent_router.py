@@ -5,6 +5,7 @@ from AGI.agents.runtime import agent_runtime
 from AGI.agents.schemas import AgentDraft
 from AGI.agents.service import AgentService, MySQLAgentStore
 from AGI.api.dependencies import get_sophie_local_user_id
+from Sophie.knowledge.service import KnowledgeService
 
 
 router = APIRouter(prefix="/agents", tags=["Sophie Agents"])
@@ -26,6 +27,10 @@ class AgentCreateRequest(BaseModel):
 
 def get_agent_service() -> AgentService:
     return AgentService(MySQLAgentStore(), agent_runtime)
+
+
+def get_knowledge_service() -> KnowledgeService:
+    return KnowledgeService()
 
 
 def _get_draft(service: AgentService, agent_id: str) -> AgentDraft:
@@ -108,3 +113,22 @@ def rollback(agent_id: str, version_id: str, user_id: str = Depends(get_sophie_l
     if not result.applied:
         raise HTTPException(409, result.error)
     return {"data": result.model_dump()}
+
+
+@router.get("/{agent_id}/knowledge-bases")
+def list_agent_knowledge_bases(agent_id: str, user_id: str = Depends(get_sophie_local_user_id), service: KnowledgeService = Depends(get_knowledge_service)):
+    return {"data": [item.model_dump() for item in service.bindings_for_agent(user_id, agent_id)]}
+
+
+@router.put("/{agent_id}/knowledge-bases/{knowledge_base_id}")
+def bind_agent_knowledge_base(agent_id: str, knowledge_base_id: str, user_id: str = Depends(get_sophie_local_user_id), service: KnowledgeService = Depends(get_knowledge_service)):
+    try:
+        return {"data": service.bind(user_id, agent_id, knowledge_base_id).model_dump()}
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.delete("/{agent_id}/knowledge-bases/{knowledge_base_id}")
+def unbind_agent_knowledge_base(agent_id: str, knowledge_base_id: str, user_id: str = Depends(get_sophie_local_user_id), service: KnowledgeService = Depends(get_knowledge_service)):
+    service.unbind(user_id, agent_id, knowledge_base_id)
+    return {"data": {"deleted": True}}

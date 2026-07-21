@@ -3,10 +3,14 @@ import { getAgent, publishAgent, saveAgentDraft, testAgentDraft } from './agentA
 import type { AgentDraft } from './agentTypes';
 import { listRegistryComponents, listRegistryVersions } from './registryApi';
 import type { RegistryVersion } from './registryTypes';
+import { bindAgentKnowledge, listAgentKnowledgeBindings, listKnowledgeBases, unbindAgentKnowledge } from '../knowledge/knowledgeApi';
+import type { KnowledgeBase } from '../knowledge/knowledgeTypes';
 
 export function AgentRecipePage({ agentId, onNavigate }: { agentId: string; onNavigate: (path: string) => void }) {
   const [draft, setDraft] = useState<AgentDraft | null>(null);
   const [capabilities, setCapabilities] = useState<RegistryVersion[]>([]);
+  const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([]);
+  const [boundKnowledgeIds, setBoundKnowledgeIds] = useState<string[]>([]);
   const [status, setStatus] = useState('');
   const [tested, setTested] = useState(false);
   const [busy, setBusy] = useState<'save' | 'test' | 'publish' | null>(null);
@@ -26,6 +30,9 @@ export function AgentRecipePage({ agentId, onNavigate }: { agentId: string; onNa
       items.filter(item => item.component_type === 'prompt' || item.component_type === 'skill')
         .map(item => listRegistryVersions(item.component_id)),
     )).then(groups => { if (loadRef.current === request && agentRef.current === agentId) setCapabilities(groups.flat()); }).catch(error => { if (loadRef.current === request && agentRef.current === agentId) setStatus(`能力加载失败：${error.message}`); });
+    Promise.all([listKnowledgeBases(), listAgentKnowledgeBindings(agentId)]).then(([bases, bindings]) => {
+      if (loadRef.current === request && agentRef.current === agentId) { setKnowledgeBases(bases); setBoundKnowledgeIds(bindings.map(item => item.knowledge_base_id)); }
+    }).catch(error => { if (loadRef.current === request && agentRef.current === agentId) setStatus(`知识库加载失败：${error.message}`); });
     return () => { if (loadRef.current === request) loadRef.current += 1; };
   }, [agentId]);
 
@@ -58,6 +65,9 @@ export function AgentRecipePage({ agentId, onNavigate }: { agentId: string; onNa
     </section>
     <section><h2>能力</h2><p>只可选择已经发布的 Prompt 与 Skill 版本。</p><div className="agent-capability-picker">
       {capabilities.map(version => { const ids = version.component_type === 'prompt' ? draft.prompt_version_ids : draft.skill_version_ids; return <label className="agent-card" key={version.version_id}><input disabled={busy !== null} type="radio" name={`component-${version.component_id}`} checked={ids.includes(version.version_id)} onChange={() => selectCapability(version)} /><strong>{version.name} · 版本 {version.version_number}</strong><span>{version.component_type === 'prompt' ? 'Prompt' : 'Skill'}</span></label>; })}
+    </div></section>
+    <section><h2>知识库</h2><p>知识库独立于 Agent 配方和个人记忆；绑定变更影响后续请求，并在运行记录中固定实际索引版本。</p><div className="agent-capability-picker">
+      {knowledgeBases.length === 0 ? <p>还没有知识库。<button type="button" className="quiet-button" onClick={() => onNavigate('/knowledge')}>前往创建</button></p> : knowledgeBases.map(item => <label className="agent-card" key={item.knowledge_base_id}><input type="checkbox" checked={boundKnowledgeIds.includes(item.knowledge_base_id)} onChange={async (event) => { const enabled = event.target.checked; try { if (enabled) await bindAgentKnowledge(agentId, item.knowledge_base_id); else await unbindAgentKnowledge(agentId, item.knowledge_base_id); setBoundKnowledgeIds(current => enabled ? [...new Set([...current, item.knowledge_base_id])] : current.filter(id => id !== item.knowledge_base_id)); setStatus(enabled ? '知识库已绑定' : '已解除知识库绑定'); } catch (error) { setStatus(`知识库绑定失败：${(error as Error).message}`); } }} /><strong>{item.name}</strong><span>{item.ready_count} 份可用文档</span><button type="button" className="quiet-button" onClick={(event) => { event.preventDefault(); onNavigate(`/knowledge/${item.knowledge_base_id}`); }}>管理知识库</button></label>)}
     </div></section>
     <section><h2>测试与发布</h2><label>测试用例<textarea disabled={busy !== null} aria-label="测试用例" value={draft.test_cases.join('\n')} onChange={event => update({ ...draft, test_cases: event.target.value.split('\n').filter(Boolean) })} /></label>
       <div className="registry-actions"><button type="button" disabled={busy !== null} onClick={async () => { const token = beginAction('save'); if (!token) return; const revision = revisionRef.current; const currentAgent = agentId; try { const saved = await saveAgentDraft(draft); if (agentRef.current !== currentAgent || revisionRef.current !== revision) return; setDraft(saved); setTested(false); setStatus('草稿已保存'); } catch (error) { if (agentRef.current === currentAgent && revisionRef.current === revision) setStatus(`保存失败：${(error as Error).message}`); } finally { finishAction(token); } }}>保存草稿</button>

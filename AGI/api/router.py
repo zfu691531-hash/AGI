@@ -10,6 +10,7 @@ from AGI.api.agent_router import router as agent_router
 from AGI.api.voice_router import router as voice_router
 from AGI.api.registry_router import router as registry_router
 from AGI.api.registry_assistant_router import router as registry_assistant_router
+from AGI.api.knowledge_router import router as knowledge_router
 from AGI.config import agi_settings
 from AGI.models.db.drawing import AGIDrawingOutput
 from AGI.models.db.message import AGIMessage
@@ -41,6 +42,7 @@ router.include_router(voice_router)
 router.include_router(agent_router)
 router.include_router(registry_router)
 router.include_router(registry_assistant_router)
+router.include_router(knowledge_router)
 logger = logging.getLogger(__name__)
 AI_UNAVAILABLE_DETAIL = "AI service is unavailable. Check provider configuration or try again later."
 

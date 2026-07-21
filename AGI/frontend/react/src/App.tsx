@@ -17,6 +17,8 @@ import { RunRecordsPage } from './runs/RunRecordsPage';
 import { SettingsWorkbench } from './settings/SettingsWorkbench';
 import { navigateSophie, parseSophieRoute } from './navigation/sophieRoute';
 import type { ChatAnswer, Message, StreamChatRequest } from './types';
+import { KnowledgeBaseListPage } from './knowledge/KnowledgeBaseListPage';
+import { KnowledgeBasePage } from './knowledge/KnowledgeBasePage';
 
 function browserCoordinates(): Promise<{ latitude: number; longitude: number }> {
   return new Promise((resolve, reject) => {
@@ -203,6 +205,8 @@ export default function App() {
         {route.kind === 'runs' && <RunRecordsPage currentSessionId={activeSessionId} onNavigate={navigateSophie} />}
         {route.kind === 'run-detail' && <RunRecordDetailPage messageId={route.messageId} onNavigate={navigateSophie} />}
         {route.kind === 'settings' && <SettingsWorkbench onNavigate={navigateSophie} />}
+        {route.kind === 'knowledge-home' && <KnowledgeBaseListPage onNavigate={navigateSophie} />}
+        {route.kind === 'knowledge-detail' && <KnowledgeBasePage knowledgeBaseId={route.knowledgeBaseId} onNavigate={navigateSophie} />}
         {(route.kind.startsWith('agent') || route.kind.startsWith('component')) && <SophieStudio route={route} onNavigate={navigateSophie}><AgentWorkspace route={route} onNavigate={navigateSophie} /></SophieStudio>}
       </main>
     </div>

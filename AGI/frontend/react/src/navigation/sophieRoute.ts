@@ -10,7 +10,9 @@ export type SophieRoute =
   | { kind: 'tasks' }
   | { kind: 'runs' }
   | { kind: 'run-detail'; messageId: string }
-  | { kind: 'settings' };
+  | { kind: 'settings' }
+  | { kind: 'knowledge-home' }
+  | { kind: 'knowledge-detail'; knowledgeBaseId: string };
 
 export function parseSophieRoute(pathname: string): SophieRoute {
   const segments = pathname.split('/').filter(Boolean);
@@ -19,6 +21,8 @@ export function parseSophieRoute(pathname: string): SophieRoute {
   if (segments.length === 1 && segments[0] === 'runs') return { kind: 'runs' };
   if (segments.length === 2 && segments[0] === 'runs') return { kind: 'run-detail', messageId: segments[1] };
   if (segments.length === 1 && segments[0] === 'settings') return { kind: 'settings' };
+  if (segments.length === 1 && segments[0] === 'knowledge') return { kind: 'knowledge-home' };
+  if (segments.length === 2 && segments[0] === 'knowledge') return { kind: 'knowledge-detail', knowledgeBaseId: segments[1] };
   if (segments[0] !== 'agent') return { kind: 'chat' };
   if (segments.length === 1) return { kind: 'agent-home' };
   if (segments.length === 2 && segments[1] === 'guide') return { kind: 'agent-guide' };

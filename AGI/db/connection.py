@@ -77,6 +77,15 @@ def init_agi_tables() -> None:
     from AGI.models.db.session import AGISession
     from AGI.models.db.skill import AGISkillRun
     from AGI.models.db.sophie_settings import AGISophieSettings
+    from AGI.models.db.knowledge import (
+        AGIAgentKnowledgeBinding,
+        AGIKnowledgeBase,
+        AGIKnowledgeChunk,
+        AGIKnowledgeDocument,
+        AGIKnowledgeDocumentRevision,
+        AGIKnowledgeIndexVersion,
+        AGIKnowledgeIngestionJob,
+    )
 
     for model in (
         AGISession,
@@ -96,6 +105,13 @@ def init_agi_tables() -> None:
         AGIAgentProfile,
         AGIAgentVersion,
         AGIAgentTestRun,
+        AGIKnowledgeBase,
+        AGIKnowledgeDocument,
+        AGIKnowledgeDocumentRevision,
+        AGIKnowledgeIndexVersion,
+        AGIKnowledgeChunk,
+        AGIKnowledgeIngestionJob,
+        AGIAgentKnowledgeBinding,
         AGISophieSettings,
     ):
         ok = model.create_table()
