@@ -157,7 +157,7 @@ docs/
 .claude-workspace/
 
 # Codex/Superpowers local scratch state (contains no project source)
-.superpowers/
+.superpowers
 .worktrees/
 # =============================
 # 大文件 / 二进制文件 / 模型文件（ML 场景常见）

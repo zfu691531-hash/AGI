@@ -18,8 +18,19 @@ class NewsResearchSkill(BaseSkill):
         self.news_provider = news_provider or RSSNewsProvider()
 
     def run(self, context: SkillContext) -> SkillResult:
-        articles = self.news_provider.search(context.user_input, limit=agi_settings.news_max_items)
+        try:
+            articles = self.news_provider.search(context.user_input, limit=agi_settings.news_max_items)
+        except Exception as exc:
+            return SkillResult(
+                skill_name=self.name,
+                title="新闻检索",
+                content="实时新闻源暂时不可用，本轮不会使用模型旧知识补写新闻，请稍后重试。",
+                success=False,
+                data={"articles": [], "provider_errors": [{"error_type": type(exc).__name__}]},
+                error_msg=str(exc),
+            )
         if not articles:
+            provider_errors = list(getattr(self.news_provider, "last_errors", []) or [])
             return SkillResult(
                 skill_name=self.name,
                 title="新闻检索",
@@ -28,7 +39,8 @@ class NewsResearchSkill(BaseSkill):
                     "资料检索未获得可用来源，不要编造新闻，也不要把模型训练截止时间当作原因。"
                 ),
                 success=False,
-                data={"articles": []},
+                data={"articles": [], "provider_errors": provider_errors},
+                error_msg="news sources unavailable" if provider_errors else "no fresh news articles",
             )
 
         return SkillResult(

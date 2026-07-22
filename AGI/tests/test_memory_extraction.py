@@ -73,6 +73,47 @@ class ShouldPromoteUserMemoryTest(unittest.TestCase):
         self.assertFalse(AGIMemoryService.should_promote_user_memory("今天天气怎么样"))
         self.assertFalse(AGIMemoryService.should_promote_user_memory("帮我写一段 Python 代码"))
 
+    def test_create_memory_deduplicates_source_within_user_only(self):
+        service = AGIMemoryService(redis_store=object(), enable_long_memory=False)
+        with patch("AGI.services.memory_service.AGIMemoryItem.find_by", return_value=[]) as find_by, patch(
+            "AGI.services.memory_service.AGIMemoryItem.save", return_value=1
+        ):
+            service.create_memory("u1", "s1", "fact", "title", "content", source_id="shared")
+
+        find_by.assert_called_once_with(user_id="u1", source_id="shared", limit=1)
+
+    def test_disabled_vector_memory_persists_explicit_memory_locally(self):
+        service = AGIMemoryService(redis_store=object(), enable_long_memory=False)
+        user_message = type("Message", (), {"content": "记住我喜欢简短回答", "message_uuid": "msg1"})()
+        assistant_message = type("Message", (), {"content": "好的"})()
+
+        with patch.object(service, "create_memory") as create_memory:
+            service.promote_with_extraction("u1", "s1", user_message, assistant_message)
+
+        create_memory.assert_called_once()
+        self.assertEqual(create_memory.call_args.kwargs["memory_type"], "preference")
+        self.assertEqual(create_memory.call_args.kwargs["content"], "我喜欢简短回答")
+
+    def test_explicit_memory_with_secret_is_not_persisted(self):
+        service = AGIMemoryService(redis_store=object(), enable_long_memory=False)
+        user_message = type("Message", (), {"content": "记住 password: super-secret", "message_uuid": "msg1"})()
+        assistant_message = type("Message", (), {"content": "好的"})()
+
+        with patch.object(service, "create_memory") as create_memory:
+            service.promote_with_extraction("u1", "s1", user_message, assistant_message)
+
+        create_memory.assert_not_called()
+
+    def test_using_an_existing_preference_does_not_create_a_new_memory(self):
+        service = AGIMemoryService(redis_store=object(), enable_long_memory=False)
+        user_message = type("Message", (), {"content": "请按照我的偏好回答", "message_uuid": "msg1"})()
+        assistant_message = type("Message", (), {"content": "好的"})()
+
+        with patch.object(service, "create_memory") as create_memory:
+            service.promote_with_extraction("u1", "s1", user_message, assistant_message)
+
+        create_memory.assert_not_called()
+
 
 class SanitizeRecalledContentTest(unittest.TestCase):
     def test_strips_instruction_like_lines(self):

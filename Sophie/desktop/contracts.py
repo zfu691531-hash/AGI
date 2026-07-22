@@ -14,6 +14,7 @@ class RequestKind(str, Enum):
 
 class ProcessingRoute(str, Enum):
     LOCAL_TOOL = "local_tool"
+    LOCAL_MODEL = "local_model"
     WEATHER_TOOL = "weather_tool"
     CLOUD_FAST = "cloud_fast"
     CLOUD_REASONING = "cloud_reasoning"

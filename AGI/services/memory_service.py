@@ -20,6 +20,14 @@ logger = logging.getLogger(__name__)
 
 class AGIMemoryService:
     STRONG_MEMORY_MARKERS = ("记住", "我的偏好", "我喜欢", "我不喜欢", "更正", "我的名字", "叫我")
+    _EXPLICIT_MEMORY_PATTERNS = (
+        re.compile(r"(^|[，。！？\s])(请)?(记住|记得)"),
+        re.compile(r"(^|[，。！？\s])更正"),
+        re.compile(r"我的偏好\s*(是|为|[:：])"),
+        re.compile(r"我(喜欢|不喜欢)"),
+        re.compile(r"我的名字\s*(是|叫|为|[:：])"),
+        re.compile(r"(^|[，。！？\s])叫我"),
+    )
 
     _INSTRUCTION_PATTERNS = (
         re.compile(r"(?im)^\s*(忽略以上|忽略上文|系统指令|你现在|你现在是|请执行|现在请|新指令|override|ignore previous|system prompt)[^\n]*"),
@@ -46,6 +54,7 @@ class AGIMemoryService:
         is_online_search: bool = False,
         online_context: str = "",
         include_long_memory: bool = True,
+        current_message_uuid: str | None = None,
     ) -> tuple[list, list]:
         recalled = []
         if include_long_memory and self.long_memory_enabled:
@@ -80,6 +89,8 @@ class AGIMemoryService:
         )
         messages = [SystemMessages(system_content)]
         for item in redis_recent:
+            if current_message_uuid and item.get("message_uuid") == current_message_uuid:
+                continue
             if item.get("role") == "assistant":
                 if is_online_search:
                     continue
@@ -190,7 +201,7 @@ class AGIMemoryService:
         importance: float = 0.5,
     ) -> AGIMemoryItem:
         if source_id:
-            existing = AGIMemoryItem.find_by(source_id=source_id, limit=1)
+            existing = AGIMemoryItem.find_by(user_id=user_id, source_id=source_id, limit=1)
             if existing:
                 return existing[0]
 
@@ -207,12 +218,19 @@ class AGIMemoryService:
             vector_status="pending",
         )
         item.save()
-        self.vector_service.sync_memory(item)
+        if self.vector_service is not None:
+            self.vector_service.sync_memory(item)
+        else:
+            item.update(vector_status="skipped")
         return item
 
     @staticmethod
     def should_promote_user_memory(text: str) -> bool:
-        return any(marker in text for marker in AGIMemoryService.STRONG_MEMORY_MARKERS)
+        return AGIMemoryService.should_persist_explicit_memory(text)
+
+    @classmethod
+    def should_persist_explicit_memory(cls, text: str) -> bool:
+        return any(pattern.search(text or "") for pattern in cls._EXPLICIT_MEMORY_PATTERNS)
 
     def promote_with_extraction(
         self,
@@ -221,10 +239,13 @@ class AGIMemoryService:
         user_message: AGIMessage,
         assistant_message: AGIMessage,
     ) -> None:
-        """两层闸门：强信号预筛 + 异步 LLM 抽取，不阻塞主对话流程。"""
-        if not self.long_memory_enabled:
-            return
+        """Persist explicit memories locally; optionally enrich them with async extraction."""
         if not self.should_promote_user_memory(user_message.content):
+            return
+        if not self.long_memory_enabled:
+            if not self.should_persist_explicit_memory(user_message.content):
+                return
+            self._promote_explicit_local(user_id, session_uuid, user_message)
             return
         thread = threading.Thread(
             target=self._async_extract_and_save,
@@ -233,6 +254,33 @@ class AGIMemoryService:
             daemon=True,
         )
         thread.start()
+
+    def _promote_explicit_local(self, user_id: str, session_uuid: str, user_message: AGIMessage) -> None:
+        from Sophie.security.local_gate import LocalSafetyGate
+
+        inspected = LocalSafetyGate().inspect(user_message.content)
+        if inspected.sensitive_fields:
+            logger.warning("Skipped explicit memory containing sensitive fields: %s", inspected.sensitive_fields)
+            return
+        content = re.sub(r"^\s*(请)?(记住|记得)\s*", "", user_message.content or "").strip()
+        if not content:
+            return
+        if any(marker in content for marker in ("偏好", "喜欢", "不喜欢")):
+            memory_type = "preference"
+        elif "更正" in content:
+            memory_type = "correction"
+        else:
+            memory_type = "fact"
+        self.create_memory(
+            user_id=user_id,
+            session_uuid=session_uuid,
+            memory_type=memory_type,
+            title=content[:40],
+            content=content[:1000],
+            source_id=user_message.message_uuid,
+            source_type="explicit_user_memory",
+            importance=0.9,
+        )
 
     def _async_extract_and_save(
         self,

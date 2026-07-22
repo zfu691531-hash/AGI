@@ -66,6 +66,22 @@ Sophie 页面：http://127.0.0.1:3020
 
 按 `Ctrl-C` 会停止本次启动器创建的前后端进程，不会停止启动前已经存在的进程。MySQL 容器会保留以保存本地会话；需要手工停止时运行 `docker compose stop mysql`。
 
+启动器只会复用工作目录属于当前 worktree 的 8020/3020 监听进程。如果端口由另一个 worktree 的旧实例占用，启动会明确报错；先停止报错中列出的旧实例后再重试。
+
+### 测试
+
+从项目根目录运行标准后端测试入口：
+
+```bash
+make test
+```
+
+该入口固定执行：
+
+```bash
+PYTHONPATH=. .venv/bin/python -m pytest AGI/tests -q
+```
+
 排查问题时可以先确认本机模型：
 
 ```bash

@@ -3,6 +3,7 @@ import time
 from typing import Any
 
 from AGI.skills.builtin.weather_skill import WeatherSkill
+from AGI.skills.builtin.news_research_skill import NewsResearchSkill
 from AGI.skills.core.base import SkillContext
 from Sophie.desktop.contracts import RequestKind, RouteDecision
 from Sophie.desktop.executor import MacOSDesktopExecutor
@@ -18,6 +19,8 @@ class DirectResponse:
     desktop_action: dict[str, Any] | None = None
     route: str = "local_tool"
     provider: str = "sophie"
+    success: bool = True
+    error_msg: str | None = None
 
 
 class SophieRequestOrchestrator:
@@ -26,11 +29,13 @@ class SophieRequestOrchestrator:
         router: SophieRequestRouter | None = None,
         executor: MacOSDesktopExecutor | None = None,
         weather_skill: WeatherSkill | None = None,
+        news_skill: NewsResearchSkill | None = None,
         monitor: SophieRuntimeMonitor | None = None,
     ):
         self.router = router or SophieRequestRouter()
         self.executor = executor or MacOSDesktopExecutor()
         self.weather_skill = weather_skill or WeatherSkill()
+        self.news_skill = news_skill or NewsResearchSkill()
         self.monitor = monitor or runtime_monitor
 
     def route(self, text: str) -> RouteDecision:
@@ -118,6 +123,36 @@ class SophieRequestOrchestrator:
                 skill_runs=[result.to_dict()],
                 route=decision.route.value,
                 provider="open-meteo",
+                success=result.success,
+                error_msg=result.error_msg,
+            )
+
+        if decision.kind is RequestKind.REALTIME_SEARCH and any(
+            marker in text.lower() for marker in self.router.NEWS_MARKERS
+        ):
+            news_started = time.monotonic()
+            context = SkillContext(
+                user_id=user_id,
+                session_uuid=session_uuid,
+                user_input=text,
+                is_online_search=True,
+            )
+            result = self.news_skill.run(context)
+            self.monitor.record(
+                "news",
+                "request.completed" if result.success else "request.failed",
+                status="success" if result.success else "error",
+                duration_ms=int((time.monotonic() - news_started) * 1000),
+                details={"source_count": len(result.sources)},
+            )
+            return DirectResponse(
+                answer=result.content,
+                sources=[source.to_dict() for source in result.sources],
+                skill_runs=[result.to_dict()],
+                route=decision.route.value,
+                provider="rss-news",
+                success=result.success,
+                error_msg=result.error_msg,
             )
 
         return None

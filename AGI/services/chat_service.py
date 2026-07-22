@@ -7,6 +7,7 @@ import tempfile
 import time
 import uuid
 import re
+from dataclasses import replace
 from typing import Generator
 
 from AGI.models.db.message import AGIMessage
@@ -16,7 +17,6 @@ from AGI.services.memory_service import AGIMemoryService
 from AGI.services.session_service import AGISessionService
 from AGI.skills.core.base import SkillContext
 from AGI.skills.core.executor import SkillExecutor
-from AGI.skills.core.prompt_composer import SkillPromptComposer
 from AGI.skills.core.router import SkillRouter
 from AGI.skills.defaults import build_default_skill_registry
 from AGI.registry.runtime import registry_runtime
@@ -24,6 +24,9 @@ from AGI.registry.schemas import RegistrySnapshot, RequestScope
 from AGI.registry.validation import compose_prompts
 from Sophie.services.request_orchestrator import DirectResponse, SophieRequestOrchestrator
 from Sophie.desktop.contracts import ProcessingRoute, RouteDecision
+from Sophie.context.assembler import SophieContextAssembler
+from Sophie.context.schemas import ContextPack
+from Sophie.security.local_gate import LocalSafetyGate
 
 logger = logging.getLogger(__name__)
 AI_UNAVAILABLE_MESSAGE = "抱歉，AI 服务暂时不可用，请检查模型密钥或稍后重试。"
@@ -38,6 +41,7 @@ class AGIChatService:
         self.skill_registry = build_default_skill_registry()
         self.skill_router = SkillRouter(self.skill_registry)
         self.skill_executor = SkillExecutor(self.skill_registry)
+        self.context_assembler = SophieContextAssembler()
         self.registry_snapshot = registry_runtime.pin_request()
         self.registry_trace = self._registry_trace(self.registry_snapshot)
 
@@ -66,7 +70,6 @@ class AGIChatService:
                 started=started,
             )
 
-        chat_provider, fallback_provider = self._providers_for_decision(decision)
         skill_results = self._execute_skills(
             user_id,
             session.session_uuid,
@@ -74,16 +77,29 @@ class AGIChatService:
             req,
             is_online_search=decision.requires_online,
         )
-        skill_context = SkillPromptComposer.format_skill_context(skill_results)
         sources = self._collect_sources(skill_results)
+        context_pack = self.context_assembler.assemble(
+            user_id=user_id,
+            session_uuid=session.session_uuid,
+            query=decision.safe_text,
+            skill_results=skill_results,
+        )
+        decision = self._decision_for_context(decision, context_pack)
+        chat_provider, fallback_provider = self._providers_for_decision(decision)
+        context_text = self.context_assembler.compile(
+            context_pack,
+            for_cloud=decision.route is not ProcessingRoute.LOCAL_MODEL,
+        )
         messages, recalled = self.memory_service.build_messages(
             user_id,
             session,
             decision.safe_text,
             is_online_search=decision.requires_online,
-            online_context=skill_context,
+            online_context=context_text,
             include_long_memory=False,
+            current_message_uuid=user_message.message_uuid,
         )
+        recalled = context_pack.recalled_memories
         messages = self._apply_registry_prompts(
             messages, self.registry_snapshot, decision,
             provider=self._provider_name(chat_provider), model=chat_provider.model_name,
@@ -134,9 +150,12 @@ class AGIChatService:
                     "steps": [result.to_dict() for result in skill_results],
                     "desktop_action": None,
                     "registry": self.registry_trace,
+                    "context": context_pack.trace_dict(),
+                    "timing": self._provider_timing(chat_provider),
                 },
             )
             self.memory_service.save_message_to_short_memory(assistant_message)
+            self._promote_memory(user_id, session.session_uuid, user_message, assistant_message)
             return {
                 "session_uuid": session.session_uuid,
                 "answer": answer,
@@ -152,16 +171,32 @@ class AGIChatService:
                 "provider": self._provider_name(chat_provider),
                 "model": chat_provider.model_name,
                 "registry": self.registry_trace,
+                "context": context_pack.trace_dict(),
+                "timing": self._provider_timing(chat_provider),
                 "duration_ms": duration_ms,
             }
         except Exception as exc:
             logger.error("AGI chat failed: %s", exc, exc_info=True)
+            duration_ms = int((time.time() - started) * 1000)
             self._save_message(
                 session.session_uuid,
                 user_id,
                 "assistant",
-                AI_UNAVAILABLE_MESSAGE,
+                REALTIME_UNAVAILABLE_MESSAGE if decision.profile.requires_realtime else AI_UNAVAILABLE_MESSAGE,
+                model_name=getattr(chat_provider, "model_name", None),
+                duration_ms=duration_ms,
                 status="failed",
+                runtime={
+                    "route": decision.route.value,
+                    "provider": self._provider_name(chat_provider),
+                    "model": getattr(chat_provider, "model_name", None),
+                    "sources": sources,
+                    "steps": [result.to_dict() for result in skill_results],
+                    "registry": self.registry_trace,
+                    "context": context_pack.trace_dict(),
+                    "timing": self._provider_timing(chat_provider),
+                    "error": {"type": type(exc).__name__, "message": str(exc)[:500]},
+                },
             )
             raise
 
@@ -204,7 +239,6 @@ class AGIChatService:
             )
             return
 
-        chat_provider, fallback_provider = self._providers_for_decision(decision)
         skill_results = self._execute_skills(
             user_id,
             session.session_uuid,
@@ -212,16 +246,29 @@ class AGIChatService:
             req,
             is_online_search=decision.requires_online,
         )
-        skill_context = SkillPromptComposer.format_skill_context(skill_results)
         sources = self._collect_sources(skill_results)
+        context_pack = self.context_assembler.assemble(
+            user_id=user_id,
+            session_uuid=session.session_uuid,
+            query=decision.safe_text,
+            skill_results=skill_results,
+        )
+        decision = self._decision_for_context(decision, context_pack)
+        chat_provider, fallback_provider = self._providers_for_decision(decision)
+        context_text = self.context_assembler.compile(
+            context_pack,
+            for_cloud=decision.route is not ProcessingRoute.LOCAL_MODEL,
+        )
         messages, recalled = self.memory_service.build_messages(
             user_id,
             session,
             decision.safe_text,
             is_online_search=decision.requires_online,
-            online_context=skill_context,
+            online_context=context_text,
             include_long_memory=False,
+            current_message_uuid=user_message.message_uuid,
         )
+        recalled = context_pack.recalled_memories
         messages = self._apply_registry_prompts(
             messages, self.registry_snapshot, decision,
             provider=self._provider_name(chat_provider), model=chat_provider.model_name,
@@ -246,6 +293,7 @@ class AGIChatService:
                 "route": decision.route.value,
                 "provider": self._provider_name(chat_provider),
                 "model": chat_provider.model_name,
+                "context": context_pack.trace_dict(),
             },
         )
         answer_parts = []
@@ -306,9 +354,12 @@ class AGIChatService:
                     "steps": [result.to_dict() for result in skill_results],
                     "desktop_action": None,
                     "registry": self.registry_trace,
+                    "context": context_pack.trace_dict(),
+                    "timing": self._provider_timing(chat_provider),
                 },
             )
             self.memory_service.save_message_to_short_memory(assistant_message)
+            self._promote_memory(user_id, session.session_uuid, user_message, assistant_message)
             self.memory_service.redis_store.clear_stream_draft(user_id, session.session_uuid, assistant_uuid)
             yield self._event("message_end", {
                 "message_uuid": assistant_uuid,
@@ -320,19 +371,38 @@ class AGIChatService:
                 "model": chat_provider.model_name,
                 "duration_ms": duration_ms,
                 "registry": self.registry_trace,
+                "context": context_pack.trace_dict(),
+                "timing": self._provider_timing(chat_provider),
             })
         except Exception as exc:
             logger.error("AGI stream chat failed: %s", exc, exc_info=True)
             failure_message = REALTIME_UNAVAILABLE_MESSAGE if decision.profile.requires_realtime else AI_UNAVAILABLE_MESSAGE
+            duration_ms = int((time.time() - started) * 1000)
             self._save_message(
                 session.session_uuid,
                 user_id,
                 "assistant",
                 failure_message,
                 message_uuid=assistant_uuid,
+                model_name=getattr(chat_provider, "model_name", None),
+                duration_ms=duration_ms,
                 status="failed",
+                runtime={
+                    "route": decision.route.value,
+                    "provider": self._provider_name(chat_provider),
+                    "model": getattr(chat_provider, "model_name", None),
+                    "sources": sources,
+                    "steps": [result.to_dict() for result in skill_results],
+                    "registry": self.registry_trace,
+                    "context": context_pack.trace_dict(),
+                    "timing": self._provider_timing(chat_provider),
+                    "error": {"type": type(exc).__name__, "message": str(exc)[:500]},
+                },
             )
-            yield self._event("error", {"message": failure_message, "message_uuid": assistant_uuid, "route": decision.route.value})
+            yield self._event("error", {
+                "message": failure_message, "message_uuid": assistant_uuid,
+                "route": decision.route.value, "duration_ms": duration_ms,
+            })
 
     @staticmethod
     def _event(event_type: str, payload: dict) -> bytes:
@@ -340,6 +410,8 @@ class AGIChatService:
 
     @staticmethod
     def _providers_for_decision(decision: RouteDecision):
+        if decision.route is ProcessingRoute.LOCAL_MODEL:
+            return create_chat_provider("local", "qwen3:8b"), None
         if decision.route is ProcessingRoute.CLOUD_SEARCH:
             return create_chat_provider("qwen"), None
         if decision.route is ProcessingRoute.CLOUD_REASONING:
@@ -368,9 +440,31 @@ class AGIChatService:
             return "ollama"
         return name
 
+    @staticmethod
+    def _provider_timing(provider) -> dict:
+        metadata = getattr(provider, "runtime_metadata", None)
+        return dict(metadata) if isinstance(metadata, dict) else {}
+
     @classmethod
     def _effective_route(cls, decision: RouteDecision, provider) -> str:
+        if decision.route is ProcessingRoute.LOCAL_MODEL:
+            return ProcessingRoute.LOCAL_MODEL.value
         return ProcessingRoute.LOCAL_FALLBACK.value if cls._provider_name(provider) == "ollama" else decision.route.value
+
+    @staticmethod
+    def _decision_for_context(decision: RouteDecision, context_pack: ContextPack) -> RouteDecision:
+        if not context_pack.requires_local_model:
+            return decision
+        return replace(
+            decision,
+            route=ProcessingRoute.LOCAL_MODEL,
+            requires_online=False,
+            profile=replace(
+                decision.profile,
+                requires_realtime=False,
+                requires_reasoning=False,
+            ),
+        )
 
     @staticmethod
     def _prepend(first, iterator):
@@ -435,6 +529,16 @@ class AGIChatService:
 
     @staticmethod
     def _prepare_cloud_messages(messages: list[dict], decision: RouteDecision) -> list[dict]:
+        if decision.route is ProcessingRoute.LOCAL_MODEL:
+            return messages
+        gate = LocalSafetyGate()
+        messages = [
+            {
+                **message,
+                "content": gate.inspect(str(message.get("content", ""))).safe_text,
+            }
+            for message in messages
+        ]
         if decision.route is not ProcessingRoute.CLOUD_SEARCH:
             return messages
         instruction = {
@@ -461,24 +565,31 @@ class AGIChatService:
         started: float,
     ) -> dict:
         voice_reply = self._synthesize_voice_reply(direct.answer, req)
+        duration_ms = int((time.time() - started) * 1000)
+        runtime = {
+            "route": direct.route,
+            "provider": direct.provider,
+            "model": "sophie-local-action",
+            "sources": direct.sources,
+            "steps": direct.skill_runs,
+            "desktop_action": direct.desktop_action,
+            "registry": self.registry_trace,
+            "error": direct.error_msg if not direct.success else None,
+        }
         assistant_message = self._save_message(
             session_uuid,
             user_id,
             "assistant",
             direct.answer,
             model_name="sophie-local-action",
-            duration_ms=int((time.time() - started) * 1000),
-            runtime={
-                "route": direct.route,
-                "provider": direct.provider,
-                "model": "sophie-local-action",
-                "sources": direct.sources,
-                "steps": direct.skill_runs,
-                "desktop_action": direct.desktop_action,
-                "registry": self.registry_trace,
-            },
+            duration_ms=duration_ms,
+            status="success" if direct.success else "failed",
+            runtime=runtime,
         )
         self.memory_service.save_message_to_short_memory(assistant_message)
+        if not direct.success:
+            raise RuntimeError(direct.error_msg or "direct_tool_failed")
+        self._promote_memory(user_id, session_uuid, user_message, assistant_message)
         return {
             "session_uuid": session_uuid,
             "answer": direct.answer,
@@ -493,7 +604,7 @@ class AGIChatService:
             "desktop_action": direct.desktop_action,
             "route": direct.route,
             "provider": direct.provider,
-            "duration_ms": int((time.time() - started) * 1000),
+            "duration_ms": duration_ms,
         }
 
     def _stream_direct_chat(
@@ -522,8 +633,18 @@ class AGIChatService:
                 "registry": self.registry_trace,
             },
         )
-        yield self._event("content", {"content": direct.answer})
         voice_reply = self._synthesize_voice_reply(direct.answer, req)
+        duration_ms = int((time.time() - started) * 1000)
+        runtime = {
+            "route": direct.route,
+            "provider": direct.provider,
+            "model": "sophie-local-action",
+            "sources": direct.sources,
+            "steps": direct.skill_runs,
+            "desktop_action": direct.desktop_action,
+            "registry": self.registry_trace,
+            "error": direct.error_msg if not direct.success else None,
+        }
         assistant_message = self._save_message(
             session_uuid,
             user_id,
@@ -531,18 +652,20 @@ class AGIChatService:
             direct.answer,
             message_uuid=assistant_uuid,
             model_name="sophie-local-action",
-            duration_ms=int((time.time() - started) * 1000),
-            runtime={
-                "route": direct.route,
-                "provider": direct.provider,
-                "model": "sophie-local-action",
-                "sources": direct.sources,
-                "steps": direct.skill_runs,
-                "desktop_action": direct.desktop_action,
-                "registry": self.registry_trace,
-            },
+            duration_ms=duration_ms,
+            status="success" if direct.success else "failed",
+            runtime=runtime,
         )
         self.memory_service.save_message_to_short_memory(assistant_message)
+        if not direct.success:
+            yield self._event("error", {
+                "message": direct.answer,
+                "message_uuid": assistant_uuid,
+                "route": direct.route,
+                "duration_ms": duration_ms,
+            })
+            return
+        yield self._event("content", {"content": direct.answer})
         yield self._event(
             "message_end",
             {
@@ -553,7 +676,7 @@ class AGIChatService:
                 "sources": direct.sources,
                 "route": direct.route,
                 "provider": direct.provider,
-                "duration_ms": int((time.time() - started) * 1000),
+                "duration_ms": duration_ms,
                 "registry": self.registry_trace,
             },
         )
@@ -669,7 +792,10 @@ class AGIChatService:
         return message
 
     def _promote_memory(self, user_id: str, session_uuid: str, user_message: AGIMessage, assistant_message: AGIMessage) -> None:
-        self.memory_service.promote_with_extraction(user_id, session_uuid, user_message, assistant_message)
+        try:
+            self.memory_service.promote_with_extraction(user_id, session_uuid, user_message, assistant_message)
+        except Exception as exc:
+            logger.warning("Sophie memory promotion failed: %s", exc, exc_info=True)
 
     @staticmethod
     def _resolve_enable_search(req: ChatRequest, skill_results) -> bool:

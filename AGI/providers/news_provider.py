@@ -39,13 +39,22 @@ class RSSNewsProvider:
         self.feed_urls = feed_urls if feed_urls is not None else self._configured_feeds()
         self.timeout_seconds = timeout_seconds or agi_settings.news_fetch_timeout_seconds
         self.now = now
+        self.last_errors: list[dict[str, str]] = []
 
     def search(self, query: str, limit: int = 6) -> List[NewsArticle]:
         urls = self._feed_urls_for_query(query)
         articles: list[NewsArticle] = []
         seen = set()
+        failed_hosts: set[str] = set()
+        self.last_errors = []
 
         for url in urls:
+            host = urllib.parse.urlparse(url).netloc
+            # Query and fallback feeds commonly share the same Google News host.
+            # Once that origin is unreachable, serially waiting for it again only
+            # increases latency and cannot produce a different availability result.
+            if host and host in failed_hosts:
+                continue
             try:
                 body = self._fetch(url)
                 for article in self._parse_feed(body, source_name=self._source_name(url)):
@@ -55,6 +64,9 @@ class RSSNewsProvider:
                     seen.add(key)
                     articles.append(article)
             except Exception as exc:
+                if host:
+                    failed_hosts.add(host)
+                self.last_errors.append({"url": url, "error_type": type(exc).__name__})
                 logger.warning("AGI news feed fetch failed url=%s error=%s", url, exc)
 
         articles = self._sort_newest_first(articles)

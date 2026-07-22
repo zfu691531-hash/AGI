@@ -43,7 +43,25 @@ export interface AnswerRuntime {
   steps: SkillRun[];
   desktop_action?: Record<string, unknown> | null;
   registry?: RegistryTrace;
+  context?: ContextTrace;
   error?: string;
+}
+
+export interface ContextTrace {
+  version: string;
+  memory_needed: boolean;
+  knowledge_needed: boolean;
+  requires_local_model: boolean;
+  counts: { memory?: number; knowledge?: number; tool_result?: number };
+  items?: Array<{
+    item_id: string;
+    kind: 'memory' | 'knowledge' | 'tool_result';
+    title: string;
+    source: string;
+    sensitivity: 'public' | 'private';
+    cloud_allowed: boolean;
+    score: number;
+  }>;
 }
 
 export interface RegistryTrace {
@@ -124,6 +142,7 @@ export interface ChatStartPayload {
   skill_runs?: SkillRun[];
   notes_created?: Note[];
   document_refs?: SkillSource[];
+  context?: ContextTrace;
 }
 
 export interface StreamChatRequest {

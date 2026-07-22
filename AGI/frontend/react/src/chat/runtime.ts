@@ -5,6 +5,7 @@ const ROUTE_LABELS: Record<string, string> = {
   cloud_reasoning: '云端推理',
   cloud_search: '实时搜索',
   local_tool: '本地工具',
+  local_model: '本地模型',
   weather_tool: '天气工具',
   local_fallback: '本地回退',
   failed: '处理失败',
@@ -21,6 +22,7 @@ function mergeRuntime(answer: ChatAnswer, payload: Record<string, any>): AnswerR
     sources: payload.sources ?? payload.online_sources ?? current.sources,
     steps: payload.skill_runs ?? payload.steps ?? current.steps,
     desktop_action: payload.desktop_action ?? current.desktop_action,
+    context: payload.context ?? current.context,
   };
 }
 

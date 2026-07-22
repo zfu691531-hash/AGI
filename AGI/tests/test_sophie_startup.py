@@ -173,6 +173,7 @@ class SophieStartupTest(unittest.TestCase):
             root=Path("/tmp/sophie"),
             which=lambda name: None if name == "node" else f"/usr/local/bin/{name}",
             get_text=get_text,
+            listener_workdirs=lambda port: {Path("/tmp/sophie")} if port == 8020 else set(),
             sleep=lambda _: None,
         )
 
@@ -215,9 +216,13 @@ class SophieStartupTest(unittest.TestCase):
 
     def test_application_start_reuses_healthy_services(self):
         spawned = []
+        root = Path("/tmp/sophie")
         launcher = SophieLauncher(
-            root=Path("/tmp/sophie"),
+            root=root,
             get_text=lambda _: "ok",
+            listener_workdirs=lambda port: {
+                root if port == 8020 else root / "AGI/frontend/react"
+            },
             spawner=lambda command, cwd: spawned.append((command, cwd)),
             sleep=lambda _: None,
         )
@@ -242,9 +247,19 @@ class SophieStartupTest(unittest.TestCase):
                 return "<title>Sophie</title>"
             raise OSError("not listening")
 
+        root = Path("/tmp/sophie")
+
+        def listener_workdirs(port):
+            if port == 8020 and any("uvicorn" in item[0] for item in spawned):
+                return {root}
+            if port == 3020 and any("dev" in item[0] for item in spawned):
+                return {root / "AGI/frontend/react"}
+            return set()
+
         launcher = SophieLauncher(
-            root=Path("/tmp/sophie"),
+            root=root,
             get_text=get_text,
+            listener_workdirs=listener_workdirs,
             spawner=spawn,
             sleep=lambda _: None,
         )
@@ -282,6 +297,11 @@ class SophieStartupTest(unittest.TestCase):
                 "corepack": "/usr/local/bin/corepack",
             }.get(name),
             get_text=get_text,
+            listener_workdirs=lambda port: {
+                Path("/tmp/sophie")
+                if port == 8020
+                else Path("/tmp/sophie/AGI/frontend/react")
+            },
             spawner=spawn,
             sleep=lambda _: None,
         )
@@ -300,6 +320,44 @@ class SophieStartupTest(unittest.TestCase):
                 "3020",
             ],
         )
+
+    def test_application_start_rejects_backend_from_another_worktree(self):
+        launcher = SophieLauncher(
+            root=Path("/tmp/current-worktree"),
+            get_text=lambda _: '{"status":"ok"}',
+            listener_workdirs=lambda port: {
+                Path("/tmp/old-worktree") if port == 8020 else Path("/tmp/current-worktree")
+            },
+            sleep=lambda _: None,
+        )
+
+        with self.assertRaisesRegex(
+            StartupError, "端口 8020 已被其他项目实例占用.*old-worktree.*current-worktree"
+        ):
+            launcher.ensure_application_ready()
+
+    def test_check_mode_rejects_frontend_from_another_worktree(self):
+        root = Path("/tmp/current-worktree")
+        launcher = SophieLauncher(
+            root=root,
+            get_text=lambda _: "ready",
+            listener_workdirs=lambda port: {
+                root if port == 8020 else Path("/tmp/old-worktree/AGI/frontend/react")
+            },
+        )
+
+        with self.assertRaisesRegex(StartupError, "端口 3020 已被其他项目实例占用"):
+            launcher.require_application_ready()
+
+    def test_ready_response_without_listener_identity_is_rejected(self):
+        launcher = SophieLauncher(
+            root=Path("/tmp/current-worktree"),
+            get_text=lambda _: "ready",
+            listener_workdirs=lambda _port: set(),
+        )
+
+        with self.assertRaisesRegex(StartupError, "无法确认其属于当前项目实例"):
+            launcher.ensure_application_ready()
 
     def test_check_mode_verifies_without_starting_application_processes(self):
         calls = []

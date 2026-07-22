@@ -37,6 +37,23 @@ class FakeWeatherSkill:
         return self.run(context)
 
 
+class FakeNewsSkill:
+    def __init__(self, success=True):
+        self.success = success
+
+    def run(self, context):
+        return SkillResult(
+            skill_name="news_research",
+            title="新闻检索",
+            content="新闻来源不可用" if not self.success else "1. 已验证新闻",
+            success=self.success,
+            sources=[] if not self.success else [
+                SkillSource(title="已验证新闻", url="https://example.com/news", source_type="news")
+            ],
+            error_msg=None if self.success else "feed unavailable",
+        )
+
+
 class SophieChatOrchestrationTest(unittest.TestCase):
     def test_desktop_action_returns_direct_response_without_llm(self):
         executor = FakeExecutor()
@@ -73,16 +90,28 @@ class SophieChatOrchestrationTest(unittest.TestCase):
         self.assertIn("26", response.answer)
         self.assertEqual(weather.coordinates, [(31.23, 121.47)])
 
-    def test_news_is_not_direct_and_requires_online_skill(self):
+    def test_news_is_grounded_directly_without_a_second_cloud_search(self):
         orchestrator = SophieRequestOrchestrator(
-            executor=FakeExecutor(), weather_skill=FakeWeatherSkill()
+            executor=FakeExecutor(), weather_skill=FakeWeatherSkill(), news_skill=FakeNewsSkill()
         )
 
         decision = orchestrator.route("今天有什么重要新闻")
 
         self.assertEqual(decision.kind, RequestKind.NEWS)
         self.assertTrue(decision.requires_online)
-        self.assertIsNone(orchestrator.handle("今天有什么重要新闻", "u1", "s1"))
+        response = orchestrator.handle("今天有什么重要新闻", "u1", "s1")
+        self.assertTrue(response.success)
+        self.assertEqual(response.sources[0]["source_type"], "news")
+
+    def test_news_source_failure_remains_failed_and_does_not_call_a_model(self):
+        orchestrator = SophieRequestOrchestrator(
+            executor=FakeExecutor(), weather_skill=FakeWeatherSkill(), news_skill=FakeNewsSkill(False)
+        )
+
+        response = orchestrator.handle("今天有什么重要新闻", "u1", "s1")
+
+        self.assertFalse(response.success)
+        self.assertEqual(response.error_msg, "feed unavailable")
 
     def test_general_chat_is_not_direct_or_online(self):
         orchestrator = SophieRequestOrchestrator(

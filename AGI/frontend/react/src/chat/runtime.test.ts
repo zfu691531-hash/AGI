@@ -31,6 +31,19 @@ describe('answer runtime reducer', () => {
     expect(ended.content).toBe('完成');
   });
 
+  it('keeps context trace and labels local model routes', () => {
+    const context = {
+      version: 'baseline-v1', memory_needed: true, knowledge_needed: false,
+      requires_local_model: true, counts: { memory: 1, knowledge: 0, tool_result: 0 }, items: [],
+    };
+    const routed = applyStreamEvent(answer('a'), 'message_start', {
+      route: 'local_model', provider: 'ollama', context,
+    });
+
+    expect(routed.runtime?.context).toEqual(context);
+    expect(formatRouteSummary(routed.runtime)).toBe('本地模型');
+  });
+
   it('marks an error as terminal and offers a scoped suggestion', () => {
     const failed = applyStreamEvent(answer('a'), 'error', { message: '实时来源不可用', route: 'cloud_search' });
 

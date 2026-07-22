@@ -15,6 +15,8 @@ from typing import Callable, Iterable, Protocol
 OLLAMA_TAGS_URL = "http://127.0.0.1:11434/api/tags"
 BACKEND_HEALTH_URL = "http://127.0.0.1:8020/sophie/health"
 FRONTEND_URL = "http://127.0.0.1:3020/"
+BACKEND_PORT = 8020
+FRONTEND_PORT = 3020
 
 
 class StartupError(RuntimeError):
@@ -67,6 +69,51 @@ def _spawn(command: list[str], cwd: Path) -> Popen:
     return subprocess.Popen(command, cwd=cwd)
 
 
+def _listener_workdirs(port: int) -> set[Path]:
+    """Return working directories for processes listening on a local TCP port."""
+    lsof = shutil.which("lsof")
+    if not lsof:
+        raise StartupError("缺少命令 lsof，无法确认 Sophie 端口所属的项目实例。")
+    listeners = subprocess.run(
+        [
+            lsof,
+            "-nP",
+            f"-iTCP:{port}",
+            "-sTCP:LISTEN",
+            "-Fp",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if listeners.returncode not in {0, 1}:
+        detail = listeners.stderr.strip()
+        raise StartupError(
+            f"无法确认端口 {port} 所属的项目实例" + (f"：{detail}" if detail else "。")
+        )
+    pids = {
+        line[1:]
+        for line in listeners.stdout.splitlines()
+        if line.startswith("p") and line[1:].isdigit()
+    }
+    workdirs: set[Path] = set()
+    for pid in pids:
+        process = subprocess.run(
+            [lsof, "-a", "-p", pid, "-d", "cwd", "-Fn"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if process.returncode != 0:
+            continue
+        workdirs.update(
+            Path(line[1:]).resolve()
+            for line in process.stdout.splitlines()
+            if line.startswith("n/")
+        )
+    return workdirs
+
+
 class OwnedProcess(Protocol):
     def poll(self): ...
     def terminate(self): ...
@@ -83,6 +130,7 @@ class SophieLauncher:
         get_json: Callable[[str], dict] = _get_json,
         get_text: Callable[[str], str] = _get_text,
         spawner: Callable[[list[str], Path], OwnedProcess] = _spawn,
+        listener_workdirs: Callable[[int], set[Path]] = _listener_workdirs,
         sleep: Callable[[float], None] = time.sleep,
     ):
         self.root = root or Path(__file__).resolve().parents[1]
@@ -91,6 +139,7 @@ class SophieLauncher:
         self.get_json = get_json
         self.get_text = get_text
         self.spawner = spawner
+        self.listener_workdirs = listener_workdirs
         self.sleep = sleep
         self.compose_file = self.root / "docker-compose.yml"
 
@@ -124,7 +173,9 @@ class SophieLauncher:
     def ensure_application_ready(self) -> list[OwnedProcess]:
         owned: list[OwnedProcess] = []
         try:
-            if not self._url_is_ready(BACKEND_HEALTH_URL):
+            if not self._service_is_ready(
+                BACKEND_HEALTH_URL, BACKEND_PORT, self.root, "Sophie 后端"
+            ):
                 backend = self.spawner(
                     [
                         str(self.root / ".venv/bin/python"),
@@ -139,9 +190,18 @@ class SophieLauncher:
                     self.root,
                 )
                 owned.append(backend)
-                self._wait_for_url(BACKEND_HEALTH_URL, backend, "Sophie 后端")
+                self._wait_for_service(
+                    BACKEND_HEALTH_URL,
+                    BACKEND_PORT,
+                    self.root,
+                    backend,
+                    "Sophie 后端",
+                )
 
-            if not self._url_is_ready(FRONTEND_URL):
+            frontend_root = self.root / "AGI/frontend/react"
+            if not self._service_is_ready(
+                FRONTEND_URL, FRONTEND_PORT, frontend_root, "Sophie 前端"
+            ):
                 self._require_command("node", "缺少 Node.js。请先安装 Node.js 后重试。")
                 package_command = self.frontend_package_command()
                 frontend = self.spawner(
@@ -156,7 +216,13 @@ class SophieLauncher:
                     self.root / "AGI/frontend/react",
                 )
                 owned.append(frontend)
-                self._wait_for_url(FRONTEND_URL, frontend, "Sophie 前端")
+                self._wait_for_service(
+                    FRONTEND_URL,
+                    FRONTEND_PORT,
+                    frontend_root,
+                    frontend,
+                    "Sophie 前端",
+                )
         except Exception:
             self.stop_owned_processes(owned)
             raise
@@ -164,9 +230,16 @@ class SophieLauncher:
 
     def require_application_ready(self) -> None:
         missing = []
-        if not self._url_is_ready(BACKEND_HEALTH_URL):
+        if not self._service_is_ready(
+            BACKEND_HEALTH_URL, BACKEND_PORT, self.root, "Sophie 后端"
+        ):
             missing.append("后端 http://127.0.0.1:8020")
-        if not self._url_is_ready(FRONTEND_URL):
+        if not self._service_is_ready(
+            FRONTEND_URL,
+            FRONTEND_PORT,
+            self.root / "AGI/frontend/react",
+            "Sophie 前端",
+        ):
             missing.append("前端 http://127.0.0.1:3020")
         if missing:
             raise StartupError("尚未就绪：" + "、".join(missing))
@@ -177,12 +250,44 @@ class SophieLauncher:
         except Exception:
             return False
 
-    def _wait_for_url(self, url: str, process: OwnedProcess, description: str) -> None:
+    def _service_is_ready(
+        self,
+        url: str,
+        port: int,
+        expected_workdir: Path,
+        description: str,
+    ) -> bool:
+        if not self._url_is_ready(url):
+            return False
+
+        expected = expected_workdir.resolve()
+        owners = {path.resolve() for path in self.listener_workdirs(port)}
+        if expected in owners:
+            return True
+
+        if owners:
+            owner_text = "、".join(sorted(str(path) for path in owners))
+            raise StartupError(
+                f"{description}端口 {port} 已被其他项目实例占用：{owner_text}；"
+                f"当前项目实例：{expected}。请先停止旧实例。"
+            )
+        raise StartupError(
+            f"{description}端口 {port} 有响应，但无法确认其属于当前项目实例 {expected}。"
+        )
+
+    def _wait_for_service(
+        self,
+        url: str,
+        port: int,
+        expected_workdir: Path,
+        process: OwnedProcess,
+        description: str,
+    ) -> None:
         def check() -> bool:
             exit_code = process.poll()
             if exit_code is not None:
                 raise StartupError(f"{description}启动进程提前退出，退出码 {exit_code}。")
-            return self._url_is_ready(url)
+            return self._service_is_ready(url, port, expected_workdir, description)
 
         wait_until_ready(
             check,

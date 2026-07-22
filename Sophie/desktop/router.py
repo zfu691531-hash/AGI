@@ -189,12 +189,17 @@ class SophieRequestRouter:
 
     @staticmethod
     def _extract_weather_location(text: str) -> str | None:
-        candidate = text
-        for prefix in ("请问", "帮我查一下", "查一下", "今天", "今日", "明天"):
-            if candidate.startswith(prefix):
-                candidate = candidate[len(prefix) :]
+        candidate = (text or "").strip()
         marker_positions = [candidate.find(marker) for marker in ("天气", "气温") if marker in candidate]
         if not marker_positions:
             return None
         candidate = candidate[: min(marker_positions)].strip().rstrip("的")
+        candidate = re.sub(
+            r"^(?:请问|请|帮我|麻烦)?\s*(?:查询|查一下|查查|查|看看|看一下)?\s*",
+            "",
+            candidate,
+        )
+        candidate = re.sub(r"^(?:今天|今日|明天|明日|后天)\s*", "", candidate)
+        candidate = re.sub(r"\s*(?:今天|今日|明天|明日|后天)$", "", candidate)
+        candidate = candidate.strip().rstrip("的").strip()
         return candidate or None

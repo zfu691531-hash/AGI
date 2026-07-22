@@ -16,11 +16,11 @@ class SophieNetworkBoundaryTest(unittest.TestCase):
                 return None
 
         launcher = SophieLauncher(
-            get_text=lambda _url: "" if not commands else "ready",
+            get_text=lambda _url: "",
             spawner=lambda command, _cwd: commands.append(command) or Process(),
             which=lambda name: f"/usr/bin/{name}",
         )
-        launcher._wait_for_url = lambda *_args: None
+        launcher._wait_for_service = lambda *_args: None
         launcher.ensure_application_ready()
 
         self.assertTrue(commands)

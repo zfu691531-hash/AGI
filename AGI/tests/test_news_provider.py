@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone
 
 from AGI.providers.news_provider import RSSNewsProvider
 
@@ -44,7 +45,11 @@ ONLY_STALE_FEED = """<?xml version="1.0" encoding="UTF-8"?>
 
 class FakeRSSNewsProvider(RSSNewsProvider):
     def __init__(self, feed_body: str):
-        super().__init__(feed_urls=["https://example.com/feed.xml"], timeout_seconds=1)
+        super().__init__(
+            feed_urls=["https://example.com/feed.xml"],
+            timeout_seconds=1,
+            now=datetime(2026, 7, 7, tzinfo=timezone.utc),
+        )
         self.feed_body = feed_body
 
     def _fetch(self, url: str) -> str:
@@ -52,6 +57,23 @@ class FakeRSSNewsProvider(RSSNewsProvider):
 
 
 class RSSNewsProviderTest(unittest.TestCase):
+    def test_does_not_retry_same_failed_origin_serially(self):
+        provider = RSSNewsProvider(
+            feed_urls=["https://news.google.com/rss/fallback"],
+            timeout_seconds=1,
+        )
+        attempted = []
+
+        def fail(url):
+            attempted.append(url)
+            raise TimeoutError("unreachable")
+
+        provider._fetch = fail
+
+        self.assertEqual(provider.search("AI 新闻"), [])
+        self.assertEqual(len(attempted), 1)
+        self.assertEqual(provider.last_errors[0]["error_type"], "TimeoutError")
+
     def test_latest_intent_filters_stale_articles(self):
         provider = FakeRSSNewsProvider(STALE_FIRST_FEED)
 

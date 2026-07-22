@@ -55,6 +55,11 @@ class SophieRequestRouterTest(unittest.TestCase):
         self.assertEqual(decision.kind, RequestKind.WEATHER)
         self.assertIsNone(decision.location)
 
+    def test_extracts_location_without_query_or_date_words(self):
+        decision = self.router.route("查询上海今天的天气")
+
+        self.assertEqual(decision.location, "上海")
+
     def test_routes_news_as_online_request(self):
         decision = self.router.route("今天有什么重要新闻")
 

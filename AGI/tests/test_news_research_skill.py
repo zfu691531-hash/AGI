@@ -40,6 +40,19 @@ class NewsResearchSkillTest(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertIn("没有抓取到", result.content)
 
+    def test_provider_failure_is_a_failed_result(self):
+        class FailingNewsProvider:
+            def search(self, query: str, limit: int = 6):
+                raise TimeoutError("feed timed out")
+
+        result = NewsResearchSkill(news_provider=FailingNewsProvider()).run(
+            SkillContext(user_id="u1", session_uuid="s1", user_input="最新新闻")
+        )
+
+        self.assertFalse(result.success)
+        self.assertIn("不会使用模型旧知识", result.content)
+        self.assertEqual(result.data["provider_errors"][0]["error_type"], "TimeoutError")
+
 
 if __name__ == "__main__":
     unittest.main()

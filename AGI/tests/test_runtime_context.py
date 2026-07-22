@@ -7,6 +7,27 @@ from AGI.services.memory_service import AGIMemoryService
 
 
 class RuntimeContextPromptTest(unittest.TestCase):
+    def test_current_persisted_user_message_is_not_duplicated(self):
+        class FakeRedis:
+            def get_recent_messages(self, _user_id, _session_uuid):
+                return [
+                    {"role": "user", "content": "上一条", "message_uuid": "previous"},
+                    {"role": "user", "content": "当前问题", "message_uuid": "current"},
+                ]
+
+        service = AGIMemoryService(redis_store=FakeRedis(), enable_long_memory=False)
+        messages, _ = service.build_messages(
+            user_id="u1",
+            session=SimpleNamespace(session_uuid="s1", summary=""),
+            current_input="当前问题",
+            include_long_memory=False,
+            current_message_uuid="current",
+        )
+
+        rendered = [message["content"] for message in messages]
+        self.assertEqual(rendered.count("当前问题"), 1)
+        self.assertEqual(rendered.count("上一条"), 1)
+
     def test_realtime_messages_exclude_prior_assistant_claims(self):
         class FakeRedis:
             def get_recent_messages(self, _user_id, _session_uuid):
