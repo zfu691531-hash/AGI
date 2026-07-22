@@ -7,8 +7,8 @@ describe('AgentWorkspace', () => {
   it('renders the overview route', () => {
     const route = { kind: 'agent-home' } as const;
     render(<AgentWorkspace route={route} onNavigate={vi.fn()} />);
-    expect(screen.getByRole('heading', { name: 'Agent 中心' })).toBeInTheDocument();
-    expect(screen.getByTestId('agent-sidebar')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '设计 Sophie 的子 Agent' })).toBeInTheDocument();
+    expect(screen.queryByTestId('agent-sidebar')).not.toBeInTheDocument();
   });
 
   it('renders collection and detail routes', () => {
@@ -43,10 +43,10 @@ describe('AgentWorkspace', () => {
     expect(screen.getByRole('heading', { name: '历史版本' })).toBeInTheDocument();
   });
 
-  it('forwards overview navigation', () => {
+  it('forwards component library navigation', () => {
     const onNavigate = vi.fn();
     render(<AgentWorkspace route={{ kind: 'agent-home' }} onNavigate={onNavigate} />);
-    fireEvent.click(screen.getByRole('link', { name: '阅读 Agent 入门' }));
-    expect(onNavigate).toHaveBeenCalledWith('/agent/guide');
+    fireEvent.click(screen.getByRole('button', { name: /打开组件库/ }));
+    expect(onNavigate).toHaveBeenCalledWith('/components');
   });
 });

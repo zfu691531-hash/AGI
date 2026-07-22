@@ -28,10 +28,12 @@ describe('SophieTopbar', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Agent' }));
 
     expect(onNavigate).toHaveBeenCalledWith('/agent');
+    fireEvent.click(screen.getByRole('link', { name: '组件库' }));
     fireEvent.click(screen.getByRole('link', { name: '任务' }));
     fireEvent.click(screen.getByRole('link', { name: '运行记录' }));
     fireEvent.click(screen.getByRole('link', { name: '设置' }));
     expect(onNavigate).toHaveBeenCalledWith('/tasks');
+    expect(onNavigate).toHaveBeenCalledWith('/components');
     expect(onNavigate).toHaveBeenCalledWith('/runs');
     expect(onNavigate).toHaveBeenCalledWith('/settings');
   });

@@ -25,7 +25,7 @@ describe('component collection pages', () => {
     expect(screen.getByRole('button', { name: '新建 Prompt' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('link', { name: '查看 Sophie 默认对话' }));
-    expect(onNavigate).toHaveBeenCalledWith('/agent/components/prompt/default-chat');
+    expect(onNavigate).toHaveBeenCalledWith('/components/prompt/default-chat');
   });
 
   it('creates a blank Prompt draft and navigates to its editor', async () => {
@@ -35,7 +35,7 @@ describe('component collection pages', () => {
     fireEvent.click(screen.getByRole('button', { name: '新建 Prompt' }));
     fireEvent.change(screen.getByLabelText('组件名称'), { target: { value: '营销助手' } });
     fireEvent.click(screen.getByRole('button', { name: '创建草稿' }));
-    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith('/agent/components/prompt/prompt-new'));
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith('/components/prompt/prompt-new'));
   });
 
   it('shows the Skill library title and scope, origin, status, and summary', () => {
@@ -102,17 +102,17 @@ describe('unified component details', () => {
     const onNavigate = vi.fn();
     render(<ComponentDetailPage componentType={componentType} componentId={componentId} onNavigate={onNavigate} />);
     const link = screen.getByRole('link', { name: /返回.*目录/ });
-    expect(link).toHaveAttribute('href', `/agent/components/${componentType}`);
+    expect(link).toHaveAttribute('href', `/components/${componentType}`);
     fireEvent.click(link);
-    expect(onNavigate).toHaveBeenCalledWith(`/agent/components/${componentType}`);
+    expect(onNavigate).toHaveBeenCalledWith(`/components/${componentType}`);
   });
 
-  it.each(['model', 'router', 'tool'])('returns non-collection %s details to the Agent center', (componentType) => {
+  it.each(['model', 'router', 'tool'])('returns non-collection %s details to the component library', (componentType) => {
     const onNavigate = vi.fn();
     render(<ComponentDetailPage componentType={componentType} componentId={componentType} onNavigate={onNavigate} />);
-    const link = screen.getByRole('link', { name: '返回 Agent 中心' });
-    expect(link).toHaveAttribute('href', '/agent');
+    const link = screen.getByRole('link', { name: '返回组件库' });
+    expect(link).toHaveAttribute('href', '/components');
     fireEvent.click(link);
-    expect(onNavigate).toHaveBeenCalledWith('/agent');
+    expect(onNavigate).toHaveBeenCalledWith('/components');
   });
 });

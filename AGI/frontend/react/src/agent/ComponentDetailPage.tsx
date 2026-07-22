@@ -24,8 +24,8 @@ export function ComponentDetailPage({ componentType, componentId, onNavigate }: 
 
   const status = instance?.status ?? definition.status;
   const name = instance?.name ?? definition.name;
-  const returnPath = definition.collectionTitle ? `/agent/components/${componentType}` : '/agent';
-  const returnLabel = definition.collectionTitle ? `返回${definition.name}目录` : '返回 Agent 中心';
+  const returnPath = definition.collectionTitle ? `/components/${componentType}` : '/components';
+  const returnLabel = definition.collectionTitle ? `返回${definition.name}目录` : '返回组件库';
   return (
     <main className="agent-page">
       <article className="agent-main agent-detail">

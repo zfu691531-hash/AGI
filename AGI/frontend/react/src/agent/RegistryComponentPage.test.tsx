@@ -62,7 +62,7 @@ describe('RegistryComponentPage', () => {
     expect(screen.getByRole('heading', { name: '修改会影响什么' })).toBeInTheDocument();
     expect(screen.getByText(/system text|清晰表达/)).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: '复制为新版本' }));
-    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith('/agent/components/prompt/chinese-writing'));
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith('/components/prompt/chinese-writing'));
   });
 
   it('keeps Trace and Storage as complete read-only status pages', async () => {

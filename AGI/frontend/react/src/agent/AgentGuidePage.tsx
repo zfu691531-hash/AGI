@@ -52,7 +52,7 @@ export function AgentGuidePage({ onNavigate }: { onNavigate: (pathname: string) 
             菜单会影响成品，却不能拆掉厨房的门禁。未来 Prompt 将可以按模型、路线、任务或操作流程选择适用范围；
             当前页面只解释已有条目，不会修改负责实际协调请求的运行环境（Runtime）。
           </p>
-          <GuideLink pathname="/agent/components/prompt" onNavigate={onNavigate}>查看 Prompt 组件</GuideLink>
+          <GuideLink pathname="/components/prompt" onNavigate={onNavigate}>查看 Prompt 组件</GuideLink>
         </section>
 
         <section>
@@ -61,7 +61,7 @@ export function AgentGuidePage({ onNavigate }: { onNavigate: (pathname: string) 
             Router 是请求的分诊台。它像医院先判断来访者需要哪个科室，再选择合适的模型或处理路线。
             Router 会影响去向、速度和成本，但不会绕过本地安全门。
           </p>
-          <GuideLink pathname="/agent/components/router/router" onNavigate={onNavigate}>查看 Router 组件</GuideLink>
+          <GuideLink pathname="/components/router/router" onNavigate={onNavigate}>查看 Router 组件</GuideLink>
         </section>
 
         <section>
@@ -72,9 +72,9 @@ export function AgentGuidePage({ onNavigate }: { onNavigate: (pathname: string) 
             按顺序说明怎样组装书架的说明书则是一项 Skill。当前 Tool 仅有只读说明，Skill 仍是规划内容，都不能从本页执行。
           </p>
           <p>
-            <GuideLink pathname="/agent/components/tool/tool" onNavigate={onNavigate}>查看 Tool 组件</GuideLink>
+            <GuideLink pathname="/components/tool/tool" onNavigate={onNavigate}>查看 Tool 组件</GuideLink>
             {' · '}
-            <GuideLink pathname="/agent/components/skill" onNavigate={onNavigate}>查看 Skill 组件</GuideLink>
+            <GuideLink pathname="/components/skill" onNavigate={onNavigate}>查看 Skill 组件</GuideLink>
           </p>
         </section>
 
@@ -85,7 +85,7 @@ export function AgentGuidePage({ onNavigate }: { onNavigate: (pathname: string) 
             仍要经过授权和测试才能通电。未来 MCP 将连接本地进程或网络服务，并发现获准工具；当前尚未接入，
             没有连接、测试、发现工具或执行能力。
           </p>
-          <GuideLink pathname="/agent/components/mcp" onNavigate={onNavigate}>查看 MCP 组件</GuideLink>
+          <GuideLink pathname="/components/mcp" onNavigate={onNavigate}>查看 MCP 组件</GuideLink>
         </section>
 
         <section>
@@ -96,7 +96,7 @@ export function AgentGuidePage({ onNavigate }: { onNavigate: (pathname: string) 
             Trace 则会记录一次运行实际用了哪些组件和版本。它们共同回答“改了什么、现在用哪份、出错后怎样查”。
             当前阶段不会创建草稿、发布快照、版本、回滚或 Trace 记录。
           </p>
-          <GuideLink pathname="/agent/components/trace/trace" onNavigate={onNavigate}>查看 Trace 组件</GuideLink>
+          <GuideLink pathname="/components/trace/trace" onNavigate={onNavigate}>查看 Trace 组件</GuideLink>
         </section>
 
         <section aria-labelledby="part-2-limits">

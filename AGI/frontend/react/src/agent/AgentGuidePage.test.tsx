@@ -56,6 +56,6 @@ describe('AgentGuidePage', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('link', { name: '查看 Prompt 组件' }));
-    expect(onNavigate).toHaveBeenCalledWith('/agent/components/prompt');
+    expect(onNavigate).toHaveBeenCalledWith('/components/prompt');
   });
 });

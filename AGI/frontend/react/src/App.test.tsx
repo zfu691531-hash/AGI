@@ -37,7 +37,7 @@ describe('focused Sophie app', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole('link', { name: 'Agent' }));
-    expect(await screen.findByRole('heading', { name: 'Agent 中心' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '设计 Sophie 的子 Agent' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('link', { name: '对话' }));
     expect(screen.getByPlaceholderText('给 Sophie 发送消息')).toBeInTheDocument();
   });
@@ -48,7 +48,7 @@ describe('focused Sophie app', () => {
     fireEvent.change(composer, { target: { value: '返回后仍要保留的草稿' } });
 
     fireEvent.click(screen.getByRole('link', { name: 'Agent' }));
-    expect(await screen.findByRole('heading', { name: 'Agent 中心' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '设计 Sophie 的子 Agent' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('link', { name: '对话' }));
 
     expect(screen.getByPlaceholderText('给 Sophie 发送消息')).toHaveValue('返回后仍要保留的草稿');

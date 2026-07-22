@@ -15,7 +15,7 @@ export function SophieStudio({ route, onNavigate, children }: { route: SophieRou
       const next = await assistRegistryDraft(message, route); setResult(next); setInput('');
       if (next.component) {
         window.dispatchEvent(new CustomEvent('registry-draft-updated', { detail: next.component }));
-        if (!('componentId' in route)) onNavigate(`/agent/components/${next.component.component_type}/${next.component.component_id}`);
+        if (!('componentId' in route)) onNavigate(`/components/${next.component.component_type}/${next.component.component_id}`);
       }
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Sophie 暂时无法修改草稿'); }
     finally { setSending(false); }
