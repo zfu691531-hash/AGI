@@ -15,18 +15,29 @@ class SophieNetworkBoundaryTest(unittest.TestCase):
             def poll(self):
                 return None
 
+            def terminate(self):
+                return None
+
+            def wait(self, timeout=None):
+                return None
+
         launcher = SophieLauncher(
             get_text=lambda _url: "",
             spawner=lambda command, _cwd: commands.append(command) or Process(),
             which=lambda name: f"/usr/bin/{name}",
         )
         launcher._wait_for_service = lambda *_args: None
+        launcher._wait_for_url = lambda *_args: None
         launcher.ensure_application_ready()
 
         self.assertTrue(commands)
         for command in commands:
             if "--host" in command:
                 self.assertEqual(command[command.index("--host") + 1], "127.0.0.1")
+            if "--bind" in command:
+                self.assertEqual(command[command.index("--bind") + 1], "127.0.0.1")
+            if "livekit-server" in command[0]:
+                self.assertEqual(command[command.index("--redis-host") + 1], "127.0.0.1:6379")
 
 
 if __name__ == "__main__":

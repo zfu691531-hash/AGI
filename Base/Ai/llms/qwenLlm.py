@@ -348,8 +348,10 @@ def create_qwen_llm(
 
     return QwenLlm(config=config)
 
-# todo: 此处存在缺陷，任意地方修改参数将影响所有地方，但是实际上流式输出和非流式输出有不同的处理逻辑需要适配
-default_qwen_llm = create_qwen_llm()
+# The cloud client is intentionally lazy. Importing Base/AGI must remain safe
+# when a user has not configured a cloud API key (local and offline routes are
+# still valid product modes).
+default_qwen_llm: QwenLlm | None = None
 
 def get_default_qwen_llm() -> QwenLlm:
     """
@@ -357,6 +359,9 @@ def get_default_qwen_llm() -> QwenLlm:
     建议使用这个函数获取默认的 Qwen LLM 实例， 大量的滥构造实例感觉可能存在资源回收方面的问题，虽然花销不大，还是尽量避免
     一些配置参数可以调用时传入
     """
+    global default_qwen_llm
+    if default_qwen_llm is None:
+        default_qwen_llm = create_qwen_llm()
     return default_qwen_llm
 
 if __name__ == '__main__':

@@ -179,7 +179,7 @@ export async function getRunRecord(messageUuid: string) {
 }
 
 export async function resolveToolConfirmation(confirmationId: string, allow: boolean) {
-  const res = await request<ApiEnvelope<{ message_uuid: string; session_uuid: string; answer: string; runtime: AnswerRuntime }>>(
+  const res = await request<ApiEnvelope<{ message_uuid: string; session_uuid: string; answer: string; status: 'success' | 'failed'; runtime: AnswerRuntime }>>(
     `/agi/tool-confirmations/${encodeURIComponent(confirmationId)}/resolve`,
     { method: 'POST', body: JSON.stringify({ allow }) },
   );

@@ -34,6 +34,13 @@ class RunRecordsApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 422)
 
+    def test_list_accepts_pending_confirmation_status(self):
+        with patch("AGI.api.router.RunRecordService.list_records", return_value=([], 0)) as list_records:
+            response = self.client.get("/agi/runs?status=pending_confirmation")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list_records.call_args.kwargs["status"], "pending_confirmation")
+
 
 if __name__ == "__main__":
     unittest.main()

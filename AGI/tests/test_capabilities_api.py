@@ -23,6 +23,7 @@ class CapabilitiesApiTest(unittest.TestCase):
         data = response.json()["data"]
         self.assertIn("drawing", data)
         self.assertIn("voice", data)
+        self.assertIn("realtime_voice", data)
         self.assertIn("documents", data)
         self.assertIsInstance(data["voice"]["enabled"], bool)
         if data["voice"]["enabled"]:

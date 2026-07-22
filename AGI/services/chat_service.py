@@ -788,6 +788,26 @@ class AGIChatService:
                     "confidence": candidate.confidence, "jury": candidate.jury_trace(),
                     "proposal_id": None, "proposal_created": False,
                 }
+            correction_feedback = None
+            if candidate.intent == "correct" and isinstance(memory_trace, dict):
+                accepted = list(dict.fromkeys(
+                    str(item) for item in memory_trace.get("accepted_memory_ids", []) if item
+                ))
+                recalled = {
+                    str(item.get("memory_id")) for item in memory_trace.get("recalled", [])
+                    if isinstance(item, dict) and item.get("used_in_prompt") and item.get("memory_id")
+                }
+                recalled_ids = [item for item in accepted if item in recalled]
+                pairs = [
+                    dict(pair) for pair in memory_trace.get("attribution_pairs", [])
+                    if isinstance(pair, dict)
+                    and pair.get("source_kind") in {"graph", "synapse"}
+                    and pair.get("source") in recalled_ids and pair.get("target") in recalled_ids
+                ]
+                correction_feedback = self.cognitive_memory.feedback(
+                    user_id, agent_id, recalled_ids, outcome="correction",
+                    session_uuid=getattr(user_message, "session_uuid", None), evidence_pairs=pairs,
+                )
             proposal = self.cognitive_memory.propose(
                 user_id, agent_id, candidate.content,
                 source_message_id=user_message.message_uuid,
@@ -814,6 +834,7 @@ class AGIChatService:
                 "proposal_id": proposal.proposal_id if proposal else None,
                 "proposal_created": proposal is not None,
                 "memory_proposal": proposal_payload,
+                "correction_feedback": correction_feedback,
             }
         except Exception as exc:
             logger.warning("Active cognitive memory update failed: %s", exc); return None

@@ -1,5 +1,7 @@
 import importlib.util
+import os
 import sys
+from pathlib import Path
 
 from AGI.config import agi_settings
 from AGI.services.voice_input_service import discover_asr_assets
@@ -7,6 +9,18 @@ from AGI.services.voice_input_service import discover_asr_assets
 
 def _module_available(module_name: str) -> bool:
     return importlib.util.find_spec(module_name) is not None
+
+
+def _streaming_asr_assets_ready() -> bool:
+    model_dir = Path(os.path.expanduser(agi_settings.voice_streaming_asr_model_path))
+    if not (model_dir / "tokens.txt").is_file():
+        return False
+    families = (
+        ("encoder-epoch-20-avg-1-chunk-16-left-128.int8.onnx", "encoder.int8.onnx", "encoder-epoch-99-avg-1.int8.onnx", "encoder-epoch-99-avg-1.onnx"),
+        ("decoder-epoch-20-avg-1-chunk-16-left-128.onnx", "decoder.onnx", "decoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx"),
+        ("joiner-epoch-20-avg-1-chunk-16-left-128.int8.onnx", "joiner.int8.onnx", "joiner-epoch-99-avg-1.int8.onnx", "joiner-epoch-99-avg-1.onnx"),
+    )
+    return all(any((model_dir / name).is_file() for name in names) for names in families)
 
 
 def build_capabilities() -> dict:
@@ -17,6 +31,13 @@ def build_capabilities() -> dict:
     )
     voice_configured = voice_asr_configured and (sys.platform == "darwin" or piper_configured)
     voice_provider = "whisper.cpp/macos-say" if sys.platform == "darwin" else "whisper.cpp/piper"
+    livekit_installed = _module_available("livekit")
+    streaming_asr_ready = _module_available("sherpa_onnx") and _streaming_asr_assets_ready()
+    fast_tts_ready = (
+        Path(os.path.expanduser(agi_settings.fast_tts_python_path)).is_file()
+        and (Path(os.path.expanduser(agi_settings.fast_tts_model)) / "kokoro-v1_0.safetensors").is_file()
+    )
+    realtime_voice_ready = livekit_installed and streaming_asr_ready and fast_tts_ready
     drawing_enabled = bool(agi_settings.enable_drawing)
     return {
         "chat": {
@@ -56,6 +77,12 @@ def build_capabilities() -> dict:
             "reason": ""
             if voice_configured
             else "语音运行时未配置，需要 whisper.cpp 二进制和模型路径。",
+        },
+        "realtime_voice": {
+            "enabled": realtime_voice_ready,
+            "provider": "livekit/sherpa-onnx/kokoro",
+            "model": agi_settings.realtime_voice_llm_model,
+            "reason": "" if realtime_voice_ready else "需要 LiveKit、Sherpa-ONNX 流式模型和 Kokoro 本地音色运行时。",
         },
         "documents": {
             "enabled": True,

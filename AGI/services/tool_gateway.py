@@ -169,6 +169,7 @@ class ToolGateway:
             return pending, DirectResponse(
                 answer="已拒绝，本次操作没有执行。", route="mcp_tool", provider="sophie-mcp",
                 skill_runs=[self._step(pending.component_id, pending.tool_name, "denied", 0, "用户拒绝")],
+                success=False, error_msg="用户拒绝",
             )
         item = next((entry for entry in snapshot.components if entry.component_id == pending.component_id and entry.component_type == "mcp"), None)
         if item is None:
@@ -222,7 +223,11 @@ class ToolGateway:
             return DirectResponse(answer=answer, route="mcp_tool", provider="sophie-mcp", skill_runs=[self._step(component_id, tool_name, "success", duration)])
         except (OSError, UnicodeError, ValueError, RuntimeError, TimeoutError) as exc:
             duration = int((time.monotonic() - started) * 1000)
-            return DirectResponse(answer=f"MCP 工具没有执行：{exc}", route="mcp_tool", provider="sophie-mcp", skill_runs=[self._step(component_id, tool_name, "failed", duration, str(exc))])
+            return DirectResponse(
+                answer=f"MCP 工具没有执行：{exc}", route="mcp_tool", provider="sophie-mcp",
+                skill_runs=[self._step(component_id, tool_name, "failed", duration, str(exc))],
+                success=False, error_msg=str(exc),
+            )
 
     @staticmethod
     def _config_digest(config: dict) -> str:

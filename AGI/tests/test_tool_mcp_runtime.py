@@ -80,6 +80,19 @@ def test_write_mcp_requires_one_time_confirmation(tmp_path):
         gateway.resolve(pending.confirmation_id, "u1", True, snapshot)
 
 
+def test_denied_confirmation_is_an_explicit_failed_result(tmp_path):
+    component = mcp_component(tmp_path)
+    snapshot = RegistrySnapshot(snapshot_id="s1", components=(component,), component_versions={"files-mcp": "mcp-v1"})
+    gateway = ToolGateway()
+    pending = gateway.plan_mcp("u1", "s1", "m1", "创建名为“不会创建”的文件夹", resolved(snapshot), snapshot, {})
+
+    _, result = gateway.resolve(pending.confirmation_id, "u1", False, snapshot)
+
+    assert result.success is False
+    assert result.skill_runs[0]["status"] == "denied"
+    assert not (tmp_path / "不会创建").exists()
+
+
 def test_confirmation_rejects_component_version_or_config_change(tmp_path):
     component = mcp_component(tmp_path)
     snapshot = RegistrySnapshot(

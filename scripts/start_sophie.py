@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -137,6 +138,10 @@ class SophieLauncher:
         sleep: Callable[[float], None] = time.sleep,
     ):
         self.root = root or Path(__file__).resolve().parents[1]
+        self.shared_asset_root = self._resolve_shared_asset_root()
+        self.python_executable = self._resolve_python_executable()
+        self._load_shared_environment()
+        self._configure_livekit_environment()
         self.runner = runner
         self.which = which
         self.get_json = get_json
@@ -191,7 +196,14 @@ class SophieLauncher:
                     "缺少 LiveKit Server，请先安装本地实时语音服务。",
                 )
                 livekit = self.spawner(
-                    [livekit_server, "--dev", "--bind", "127.0.0.1"],
+                    [
+                        livekit_server,
+                        "--dev",
+                        "--bind",
+                        "127.0.0.1",
+                        "--redis-host",
+                        "127.0.0.1:6379",
+                    ],
                     self.root,
                 )
                 owned.append(livekit)
@@ -202,7 +214,7 @@ class SophieLauncher:
             ):
                 backend = self.spawner(
                     [
-                        str(self.root / ".venv/bin/python"),
+                        str(self.python_executable),
                         "-m",
                         "uvicorn",
                         "AGI.main:app",
@@ -226,7 +238,7 @@ class SophieLauncher:
             if not self._url_is_ready(VOICE_AGENT_HEALTH_URL):
                 voice_agent = self.spawner(
                     [
-                        str(self.root / ".venv/bin/python"),
+                        str(self.python_executable),
                         "-m",
                         "Sophie.voice.livekit_agent",
                         "dev",
@@ -373,13 +385,59 @@ class SophieLauncher:
 
     def _require_local_assets(self) -> None:
         required = {
-            self.root / ".venv/bin/python": "缺少项目虚拟环境 .venv",
+            self.python_executable: "缺少项目虚拟环境 .venv",
             self.root / "AGI/frontend/react/node_modules": "缺少前端依赖，请先在 AGI/frontend/react 运行 pnpm install",
             self.compose_file: "缺少 docker-compose.yml",
         }
         for path, message in required.items():
             if not path.exists():
                 raise StartupError(message)
+
+    def _resolve_shared_asset_root(self) -> Path:
+        """Use the primary checkout for ignored runtime assets from a Git worktree."""
+        git_marker = self.root / ".git"
+        if not git_marker.is_file():
+            return self.root
+        try:
+            marker = git_marker.read_text(encoding="utf-8").strip()
+            if marker.startswith("gitdir:"):
+                git_dir = Path(marker.split(":", 1)[1].strip()).resolve()
+                if git_dir.parent.name == "worktrees" and len(git_dir.parents) >= 3:
+                    return git_dir.parents[2]
+        except OSError:
+            pass
+        return self.root
+
+    def _resolve_python_executable(self) -> Path:
+        local = self.root / ".venv/bin/python"
+        return local if local.exists() else self.shared_asset_root / ".venv/bin/python"
+
+    def _load_shared_environment(self) -> None:
+        """Let worktree launches inherit the primary checkout's ignored .env file."""
+        if self.shared_asset_root == self.root or (self.root / ".env").exists():
+            return
+        env_file = self.shared_asset_root / ".env"
+        if not env_file.is_file():
+            return
+        try:
+            from dotenv import load_dotenv
+
+            load_dotenv(env_file, override=False)
+        except ImportError:
+            # The normal project environment includes python-dotenv via
+            # pydantic-settings. Preflight will surface any missing settings.
+            pass
+
+    @staticmethod
+    def _configure_livekit_environment() -> None:
+        """Bridge Sophie-prefixed settings to the LiveKit worker CLI contract."""
+        mappings = {
+            "LIVEKIT_URL": ("AGI_LIVEKIT_URL", "ws://127.0.0.1:7880"),
+            "LIVEKIT_API_KEY": ("AGI_LIVEKIT_API_KEY", "devkey"),
+            "LIVEKIT_API_SECRET": ("AGI_LIVEKIT_API_SECRET", "secret"),
+        }
+        for target, (source, fallback) in mappings.items():
+            os.environ.setdefault(target, os.environ.get(source, fallback))
 
     def frontend_package_command(self) -> list[str]:
         pnpm = self.which("pnpm")

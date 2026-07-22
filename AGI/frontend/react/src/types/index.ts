@@ -19,6 +19,7 @@ export interface Session {
   model_name?: string;
   status?: string;
   updated_at?: string;
+  agent_id?: string | null;
 }
 
 export interface Message {
@@ -140,7 +141,7 @@ export interface RegistryTrace {
 
 export interface RunRecord extends Message { message_uuid: string; runtime: AnswerRuntime; }
 export interface RunRecordPage { items: RunRecord[]; total: number; }
-export interface RunRecordFilters { status?: 'success' | 'failed'; route?: string; source?: boolean; steps?: boolean; session_uuid?: string; limit?: number; offset?: number; }
+export interface RunRecordFilters { status?: 'success' | 'failed' | 'pending_confirmation'; route?: string; source?: boolean; steps?: boolean; session_uuid?: string; limit?: number; offset?: number; }
 
 export interface ChatAnswer extends Message {
   role: 'assistant';
@@ -245,13 +246,20 @@ export interface DocumentCapabilities extends CapabilityItem {
   };
 }
 
+export interface VoiceCapabilities extends CapabilityItem {
+  input_enabled?: boolean;
+  reply_enabled?: boolean;
+  max_recording_seconds?: number;
+}
+
 export interface AGICapabilities {
   chat: CapabilityItem;
   desktop: CapabilityItem;
   weather: CapabilityItem;
   news: CapabilityItem;
   drawing: CapabilityItem;
-  voice: CapabilityItem;
+  voice: VoiceCapabilities;
+  realtime_voice: CapabilityItem;
   documents: DocumentCapabilities;
 }
 

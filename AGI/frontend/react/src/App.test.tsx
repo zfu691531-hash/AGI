@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
 const api = vi.hoisted(() => ({
-  listSessions: vi.fn(), createSession: vi.fn(), listMessages: vi.fn(), streamChat: vi.fn(), getSophieSettings: vi.fn(),
+  listSessions: vi.fn(), createSession: vi.fn(), listMessages: vi.fn(), streamChat: vi.fn(), getSophieSettings: vi.fn(), getCapabilities: vi.fn(),
 }));
 const agentApi = vi.hoisted(() => ({ listAgents: vi.fn() }));
 
@@ -19,6 +19,7 @@ describe('focused Sophie app', () => {
     api.createSession.mockResolvedValue({ session_uuid: 's1', title: '新对话' });
     api.listMessages.mockResolvedValue([]);
     api.getSophieSettings.mockResolvedValue({ settings: { location_access: 'ask' }, source: 'fallback', capabilities: {} });
+    api.getCapabilities.mockResolvedValue({ voice: { enabled: true, input_enabled: true }, realtime_voice: { enabled: true } });
     api.streamChat.mockImplementation(async (_body, onEvent) => {
       onEvent('message_start', { route: 'cloud_fast', provider: 'deepseek', model: 'chat' });
       onEvent('content', { content: '你好' });
@@ -88,6 +89,23 @@ describe('focused Sophie app', () => {
     expect(await screen.findByText('欢迎回来')).toBeInTheDocument();
     expect(api.listMessages).toHaveBeenCalledWith('existing');
     expect(api.createSession).not.toHaveBeenCalled();
+  });
+
+  it('restores the Agent bound to the active session', async () => {
+    api.listSessions.mockResolvedValueOnce([{ session_uuid: 'existing', title: '旧会话', agent_id: 'writing-agent' }]);
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '选择 Agent' })).toHaveValue('writing-agent'));
+  });
+
+  it('disables unavailable voice entry points with an explicit reason', async () => {
+    api.getCapabilities.mockResolvedValueOnce({
+      voice: { enabled: false, input_enabled: false, reason: '缺少离线转写模型' },
+      realtime_voice: { enabled: false, reason: 'LiveKit 或流式模型未就绪' },
+    });
+    render(<App />);
+    expect(await screen.findByText('实时语音不可用：LiveKit 或流式模型未就绪')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /实时语音通话/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '开始录音' })).toBeDisabled();
   });
 
   it('waits for session discovery and history before sending into the existing session', async () => {

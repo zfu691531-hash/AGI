@@ -67,7 +67,7 @@ class AGISettings(BaseEnvSettings):
     memory_jury_verifier_provider: str = "deepseek"
     memory_jury_verifier_model: str = ""
     memory_jury_critic_provider: str = "local"
-    memory_jury_critic_model: str = "qwen2.5:7b"
+    memory_jury_critic_model: str = "qwen3:8b"
 
     model_config = SettingsConfigDict(
         env_prefix="AGI_",

@@ -1,7 +1,7 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Sparkles, Square } from 'lucide-react';
 
-import { cancelRuntimeRequest, createSession, getSophieSettings, listMessages, listSessions, resolveToolConfirmation, streamChat } from './api/client';
+import { cancelRuntimeRequest, createSession, getCapabilities, getSophieSettings, listMessages, listSessions, resolveToolConfirmation, streamChat } from './api/client';
 import { listAgents } from './agent/agentApi';
 import type { AgentSummary } from './agent/agentTypes';
 import { AgentWorkspace } from './agent/AgentWorkspace';
@@ -11,7 +11,6 @@ import { applyStreamEvent } from './chat/runtime';
 import { ChatMessage } from './components/ChatMessage';
 import { AgentSelector } from './components/AgentSelector';
 import { SophieTopbar } from './components/SophieTopbar';
-import { RealtimeVoiceConversation } from './components/RealtimeVoiceConversation';
 import { VoiceInputControls } from './components/VoiceInputControls';
 import { TaskWorkbench } from './tasks/TaskWorkbench';
 import { RunRecordDetailPage } from './runs/RunRecordDetailPage';
@@ -19,9 +18,11 @@ import { RunRecordsPage } from './runs/RunRecordsPage';
 import { SettingsWorkbench } from './settings/SettingsWorkbench';
 import { MemoryBrainPage } from './memory/MemoryBrainPage';
 import { navigateSophie, parseSophieRoute } from './navigation/sophieRoute';
-import type { ChatAnswer, Message, StreamChatRequest, VoiceInputDraft } from './types';
+import type { AGICapabilities, ChatAnswer, Message, StreamChatRequest, VoiceInputDraft } from './types';
 import { KnowledgeBaseListPage } from './knowledge/KnowledgeBaseListPage';
 import { KnowledgeBasePage } from './knowledge/KnowledgeBasePage';
+
+const RealtimeVoiceConversation = lazy(() => import('./components/RealtimeVoiceConversation').then((module) => ({ default: module.RealtimeVoiceConversation })));
 
 function browserCoordinates(): Promise<{ latitude: number; longitude: number }> {
   return new Promise((resolve, reject) => {
@@ -53,6 +54,7 @@ export default function App() {
   const [selectedAgentId, setSelectedAgentId] = useState('');
   const [memoryMode, setMemoryMode] = useState<'auto' | 'quick' | 'deep'>('auto');
   const [voiceDraft, setVoiceDraft] = useState<VoiceInputDraft | null>(null);
+  const [capabilities, setCapabilities] = useState<AGICapabilities | null>(null);
   const [activeRequestId, setActiveRequestId] = useState('');
   const messagePane = useRef<HTMLDivElement>(null);
   const skipHistoryLoad = useRef<string | undefined>(undefined);
@@ -75,11 +77,13 @@ export default function App() {
 
   useEffect(() => {
     void listAgents().then((items) => setAgents(items.filter((agent) => agent.status === 'published'))).catch(() => setAgents([]));
+    void getCapabilities().then(setCapabilities).catch(() => setCapabilities(null));
     void getSophieSettings().then((result) => setLocationAllowed(result.settings.location_access === 'ask')).catch(() => setLocationAllowed(true));
     void listSessions().then((items) => {
       setRuntimeOnline(true);
       const session = selectContinuousSession(items);
       if (session) {
+        setSelectedAgentId(session.agent_id || '');
         setActiveSessionId(session.session_uuid);
       } else {
         setSessionDiscoveryPending(false);
@@ -221,7 +225,7 @@ export default function App() {
           {notice && <div className="scoped-notice" role="status">{notice}</div>}
           <section className="conversation-stream" ref={messagePane} aria-live="polite">
             {messages.length === 0 ? <div className="conversation-empty"><span><Sparkles size={25} /></span><h2>今天想让我帮你做什么？</h2><p>可以聊天、查询实时信息，或执行已支持的本机任务。</p></div>
-              : messages.map((message, index) => <ChatMessage key={message.message_uuid || `${message.role}-${index}`} message={message} onResolveTool={async (confirmationId, allow) => { try { const result = await resolveToolConfirmation(confirmationId, allow); setMessages(current => current.map(item => item.message_uuid === result.message_uuid ? { ...item, content: result.answer, status: 'success', runtime: result.runtime } : item)); } catch (error) { setNotice(error instanceof Error ? error.message : '确认操作失败'); } }} />)}
+              : messages.map((message, index) => <ChatMessage key={message.message_uuid || `${message.role}-${index}`} message={message} onResolveTool={async (confirmationId, allow) => { try { const result = await resolveToolConfirmation(confirmationId, allow); setMessages(current => current.map(item => item.message_uuid === result.message_uuid ? { ...item, content: result.answer, status: result.status, runtime: result.runtime } : item)); } catch (error) { setNotice(error instanceof Error ? error.message : '确认操作失败'); } }} />)}
           </section>
           <AgentSelector agents={agents} value={selectedAgentId} onChange={(agentId) => {
             setSelectedAgentId(agentId);
@@ -231,29 +235,33 @@ export default function App() {
             setNotice(`已切换到 ${name}，后续消息使用该 Agent。`);
           }} />
           <label className="memory-mode-selector"><span>记忆思考</span><select aria-label="记忆思考模式" value={memoryMode} onChange={(event) => setMemoryMode(event.target.value as typeof memoryMode)}><option value="auto">自动</option><option value="quick">快速回忆</option><option value="deep">深度思考</option></select></label>
-          <RealtimeVoiceConversation
-            active={route.kind === 'chat'}
-            disabled={sessionDiscoveryPending}
-            sessionUuid={activeSessionId}
-            agentId={selectedAgentId}
-            memoryMode={memoryMode}
-            onSessionCommitted={(sessionUuid) => {
-              setActiveSessionId(sessionUuid);
-              void listMessages(sessionUuid)
-                .then((items) => setMessages(items.map(asChatMessage)))
-                .catch((error) => setNotice(error instanceof Error ? error.message : '实时通话记录刷新失败'));
-            }}
-            onNotice={setNotice}
-          />
+          <Suspense fallback={<div className="realtime-voice-launch"><button type="button" disabled>正在加载实时语音…</button></div>}>
+            <RealtimeVoiceConversation
+              active={route.kind === 'chat'}
+              disabled={sessionDiscoveryPending || capabilities?.realtime_voice?.enabled === false}
+              sessionUuid={activeSessionId}
+              agentId={selectedAgentId}
+              memoryMode={memoryMode}
+              onSessionCommitted={(sessionUuid) => {
+                setActiveSessionId(sessionUuid);
+                void listMessages(sessionUuid)
+                  .then((items) => setMessages(items.map(asChatMessage)))
+                  .catch((error) => setNotice(error instanceof Error ? error.message : '实时通话记录刷新失败'));
+              }}
+              onNotice={setNotice}
+            />
+          </Suspense>
+          {capabilities?.realtime_voice?.enabled === false && <p className="voice-capability-note" role="status">实时语音不可用：{capabilities.realtime_voice.reason || '本机语音运行时尚未就绪。'}</p>}
           <form className="continuous-composer" onSubmit={submit}>
             <VoiceInputControls
-              disabled={sending || sessionDiscoveryPending}
+              disabled={sending || sessionDiscoveryPending || capabilities?.voice?.input_enabled === false}
               input={input}
               draft={voiceDraft}
               onInputChange={setInput}
               onDraftChange={setVoiceDraft}
               onNotice={setNotice}
             />
+            {capabilities?.voice?.input_enabled === false && <span className="voice-capability-note" title={capabilities.voice.reason}>录音转写未配置</span>}
             <textarea value={input} onChange={(e) => setInput(e.target.value)} placeholder="给 Sophie 发送消息" rows={2} aria-label="消息" />
             <div className="composer-actions">
               {sending

@@ -17,6 +17,7 @@ from AGI.api.memory_router import router as cognitive_memory_router
 from AGI.config import agi_settings
 from AGI.models.db.drawing import AGIDrawingOutput
 from AGI.models.db.message import AGIMessage
+from AGI.models.db.cognitive_memory import AGIMemorySessionScope
 from AGI.models.db.skill import AGISkillRun
 from AGI.models.schemas import (
     ChatRequest,
@@ -204,7 +205,13 @@ def list_sessions(
     offset: int = Query(0, ge=0),
 ):
     sessions = AGISessionService().list_sessions(user_id=user_id, limit=limit, offset=offset)
-    return {"data": [item.to_dict() for item in sessions]}
+    data = []
+    for item in sessions:
+        session = item.to_dict()
+        scope = AGIMemorySessionScope.find_one_by(user_id=user_id, session_uuid=item.session_uuid)
+        session["agent_id"] = scope.agent_id if scope else None
+        data.append(session)
+    return {"data": data}
 
 
 @router.get("/sessions/{session_uuid}/messages")
@@ -220,7 +227,7 @@ def list_messages(
 
 @router.get("/runs")
 def list_runs(
-    status: Literal["success", "failed"] | None = None,
+    status: Literal["success", "failed", "pending_confirmation"] | None = None,
     route: str | None = None,
     source: bool | None = None,
     steps: bool | None = None,
@@ -266,13 +273,15 @@ def resolve_tool_confirmation(confirmation_id: str, decision: ToolConfirmationDe
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     runtime = {"route": result.route, "provider": result.provider, "model": None, "sources": result.sources,
                "steps": result.skill_runs, "registry": pending.registry_trace, **pending.agent_trace,
+               **({"error": result.error_msg} if result.error_msg else {}),
                "tool_confirmation": {"confirmation_id": confirmation_id, "summary": pending.summary,
                                      "status": "approved" if decision.allow else "denied"}}
+    message_status = "success" if result.success else "failed"
     row = AGIMessage.find_one_by(message_uuid=pending.message_uuid, user_id=user_id)
     if row:
-        row.update(content=result.answer, status="success", metadata_json=json.dumps(runtime, ensure_ascii=False))
+        row.update(content=result.answer, status=message_status, metadata_json=json.dumps(runtime, ensure_ascii=False))
     return {"data": {"message_uuid": pending.message_uuid, "session_uuid": pending.session_uuid,
-                      "answer": result.answer, "runtime": runtime}}
+                      "answer": result.answer, "status": message_status, "runtime": runtime}}
 
 
 @router.post("/chat")

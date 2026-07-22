@@ -27,6 +27,15 @@ class CapabilityServiceTest(unittest.TestCase):
         self.assertTrue(data["voice"]["enabled"])
         self.assertEqual(data["voice"]["provider"], "whisper.cpp/macos-say")
 
+    def test_realtime_voice_reports_assets_independently_from_recording_asr(self):
+        with patch("AGI.services.capability_service._module_available", return_value=True), patch(
+            "AGI.services.capability_service._streaming_asr_assets_ready", return_value=True
+        ), patch("AGI.services.capability_service.Path.is_file", return_value=True):
+            data = build_capabilities()
+
+        self.assertTrue(data["realtime_voice"]["enabled"])
+        self.assertEqual(data["realtime_voice"]["provider"], "livekit/sherpa-onnx/kokoro")
+
 
 if __name__ == "__main__":
     unittest.main()

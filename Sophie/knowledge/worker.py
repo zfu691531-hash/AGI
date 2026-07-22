@@ -10,7 +10,9 @@ logger = logging.getLogger(__name__)
 
 class KnowledgeWorker:
     def __init__(self, processor: KnowledgeProcessor | None = None, poll_seconds: float = 1.0):
-        self.processor = processor or KnowledgeProcessor()
+        # Keep provider construction lazy: importing the API must not require a
+        # cloud embedding key when Sophie is running in local/offline mode.
+        self.processor = processor
         self.poll_seconds = poll_seconds
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -57,6 +59,8 @@ class KnowledgeWorker:
         if updated != 1:
             return True
         job.status = "claimed"
+        if self.processor is None:
+            self.processor = KnowledgeProcessor()
         succeeded = self.processor.process(job.document_id, job.target_index_version)
         if not succeeded:
             current = AGIKnowledgeIngestionJob.find_one_by(job_id=job.job_id)

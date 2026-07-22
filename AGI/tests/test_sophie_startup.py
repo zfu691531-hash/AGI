@@ -1,8 +1,10 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
+from unittest.mock import patch
 
 from scripts.start_sophie import (
     BACKEND_HEALTH_URL,
@@ -79,6 +81,44 @@ class SophieStartupTest(unittest.TestCase):
 
     def test_launcher_uses_database_aware_health_endpoint(self):
         self.assertEqual(BACKEND_HEALTH_URL, "http://127.0.0.1:8020/sophie/health")
+
+    def test_worktree_reuses_primary_checkout_virtualenv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            primary = Path(tmp) / "ric-train"
+            worktree = primary / ".worktrees/final"
+            git_dir = primary / ".git/worktrees/final"
+            (primary / ".venv/bin").mkdir(parents=True)
+            (primary / ".venv/bin/python").touch()
+            git_dir.mkdir(parents=True)
+            worktree.mkdir(parents=True)
+            (worktree / ".git").write_text(f"gitdir: {git_dir}\n", encoding="utf-8")
+
+            launcher = SophieLauncher(root=worktree)
+
+        self.assertEqual(launcher.shared_asset_root, primary.resolve())
+        self.assertEqual(launcher.python_executable, primary.resolve() / ".venv/bin/python")
+
+    def test_launcher_bridges_sophie_livekit_settings_for_worker_cli(self):
+        keys = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
+        previous = {key: os.environ.get(key) for key in keys}
+        try:
+            for key in keys:
+                os.environ.pop(key, None)
+            with patch.dict(os.environ, {
+                "AGI_LIVEKIT_URL": "ws://127.0.0.1:7880",
+                "AGI_LIVEKIT_API_KEY": "test-key",
+                "AGI_LIVEKIT_API_SECRET": "test-secret",
+            }, clear=False):
+                SophieLauncher._configure_livekit_environment()
+                self.assertEqual(os.environ["LIVEKIT_URL"], "ws://127.0.0.1:7880")
+                self.assertEqual(os.environ["LIVEKIT_API_KEY"], "test-key")
+                self.assertEqual(os.environ["LIVEKIT_API_SECRET"], "test-secret")
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
     def test_ollama_model_requires_exact_installed_name(self):
         payload = {"models": [{"name": "qwen3:8b"}, {"name": "qwen3:8b-latest"}]}
