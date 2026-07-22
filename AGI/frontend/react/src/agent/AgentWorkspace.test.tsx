@@ -36,6 +36,13 @@ describe('AgentWorkspace', () => {
     expect(screen.getByRole('heading', { name: '组件编辑器' })).toBeInTheDocument();
   });
 
+  it('routes Agent recipes and their history', () => {
+    const { rerender } = render(<AgentWorkspace route={{ kind: 'agent-recipe', agentId: 'writing-agent' }} onNavigate={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: 'Agent 编辑器' })).toBeInTheDocument();
+    rerender(<AgentWorkspace route={{ kind: 'agent-recipe-history', agentId: 'writing-agent' }} onNavigate={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: '历史版本' })).toBeInTheDocument();
+  });
+
   it('forwards overview navigation', () => {
     const onNavigate = vi.fn();
     render(<AgentWorkspace route={{ kind: 'agent-home' }} onNavigate={onNavigate} />);

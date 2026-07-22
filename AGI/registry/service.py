@@ -37,6 +37,12 @@ class InMemoryRegistryStore:
     def versions_for(self, component_id):
         return self.versions.get(component_id, [])
 
+    def version_by_id(self, version_id):
+        return next((version for versions in self.versions.values() for version in versions if version.version_id == version_id), None)
+
+    def versions_by_id(self, version_ids):
+        return {version_id: version for version_id in version_ids if (version := self.version_by_id(version_id)) is not None}
+
     def apply(self, version, snapshot):
         self.versions.setdefault(version.component_id, []).append(version)
         self.current = snapshot
@@ -80,6 +86,13 @@ class MySQLRegistryStore:
         rows = AGIRegistryVersion.find_by(component_id=component_id, order_by="version_number", order="ASC")
         return [RegistryComponentVersion.model_validate_json(row.content_json) for row in rows]
 
+    def version_by_id(self, version_id: str):
+        row = AGIRegistryVersion.find_one_by(version_id=version_id)
+        return RegistryComponentVersion.model_validate_json(row.content_json) if row else None
+
+    def versions_by_id(self, version_ids):
+        return {version_id: version for version_id in version_ids if (version := self.version_by_id(version_id)) is not None}
+
     def apply(self, version: RegistryComponentVersion, snapshot: RegistrySnapshot) -> None:
         db = AGIRegistrySnapshot.get_db_connection()
         with db.get_connection_for_transaction() as conn:
@@ -110,7 +123,13 @@ class MySQLRegistryStore:
             raise RuntimeError("registry_test_run_write_failed")
 
     def test_runs_for(self, component_id: str):
-        rows = AGIRegistryTestRun.find_by(component_id=component_id, order_by="created_at", order="DESC", limit=20)
+        db = AGIRegistryTestRun.get_db_connection()
+        table = AGIRegistryTestRun.get_table_name_with_db()
+        records = db.execute(
+            f"SELECT * FROM {table} WHERE component_id = %s ORDER BY created_at DESC, id DESC LIMIT 20",
+            (component_id,),
+        )
+        rows = [AGIRegistryTestRun(**record) for record in records]
         return [{"test_id": row.test_id, "component_id": row.component_id, "status": row.status, "result": json.loads(row.result_json), "created_at": row.created_at.isoformat() if row.created_at else None} for row in rows]
 
 

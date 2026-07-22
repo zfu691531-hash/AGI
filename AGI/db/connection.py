@@ -67,6 +67,7 @@ class AGIBaseDBModel(BaseDBModel):
 
 def init_agi_tables() -> None:
     """Create AGI tables if they do not exist."""
+    from AGI.models.db.agent import AGIAgentProfile, AGIAgentTestRun, AGIAgentVersion
     from AGI.models.db.drawing import AGIDrawingOutput, AGIDrawingTask
     from AGI.models.db.document import AGIDocument, AGIDocumentChunk
     from AGI.models.db.memory import AGIMemoryItem
@@ -76,6 +77,15 @@ def init_agi_tables() -> None:
     from AGI.models.db.session import AGISession
     from AGI.models.db.skill import AGISkillRun
     from AGI.models.db.sophie_settings import AGISophieSettings
+    from AGI.models.db.knowledge import (
+        AGIAgentKnowledgeBinding,
+        AGIKnowledgeBase,
+        AGIKnowledgeChunk,
+        AGIKnowledgeDocument,
+        AGIKnowledgeDocumentRevision,
+        AGIKnowledgeIndexVersion,
+        AGIKnowledgeIngestionJob,
+    )
 
     for model in (
         AGISession,
@@ -92,6 +102,16 @@ def init_agi_tables() -> None:
         AGIRegistryVersion,
         AGIRegistrySnapshot,
         AGIRegistryTestRun,
+        AGIAgentProfile,
+        AGIAgentVersion,
+        AGIAgentTestRun,
+        AGIKnowledgeBase,
+        AGIKnowledgeDocument,
+        AGIKnowledgeDocumentRevision,
+        AGIKnowledgeIndexVersion,
+        AGIKnowledgeChunk,
+        AGIKnowledgeIngestionJob,
+        AGIAgentKnowledgeBinding,
         AGISophieSettings,
     ):
         ok = model.create_table()

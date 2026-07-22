@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 
 import { agentCategories, agentComponents } from './catalog';
 import type { ComponentStatus } from './catalog';
+import { AgentRecipeList } from './AgentRecipeList';
 
 const statusLabels: Record<ComponentStatus, string> = {
   'connected-readonly': '已接入（只读）',
@@ -58,6 +59,8 @@ export function AgentCenterPage({ onNavigate }: { onNavigate: (pathname: string)
             <p style={{ color: 'var(--muted)', lineHeight: 1.7 }}>在这里了解 Agent 由哪些组件组成、每类组件解决什么问题，以及 Sophie 当前接入到了哪一步。</p>
             <a href="/agent/guide" onClick={(event) => localNavigate(event, '/agent/guide', onNavigate)}>阅读 Agent 入门</a>
           </header>
+
+          <AgentRecipeList onNavigate={onNavigate} />
 
           <div style={{ margin: '26px 0' }}>
             <label htmlFor="component-search">搜索组件</label>

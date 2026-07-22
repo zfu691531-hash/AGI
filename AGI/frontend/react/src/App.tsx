@@ -2,11 +2,14 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Sparkles } from 'lucide-react';
 
 import { createSession, getSophieSettings, listMessages, listSessions, streamChat } from './api/client';
+import { listAgents } from './agent/agentApi';
+import type { AgentSummary } from './agent/agentTypes';
 import { AgentWorkspace } from './agent/AgentWorkspace';
 import { SophieStudio } from './agent/SophieStudio';
 import { selectContinuousSession } from './chat/continuousSession';
 import { applyStreamEvent } from './chat/runtime';
 import { ChatMessage } from './components/ChatMessage';
+import { AgentSelector } from './components/AgentSelector';
 import { SophieTopbar } from './components/SophieTopbar';
 import { TaskWorkbench } from './tasks/TaskWorkbench';
 import { RunRecordDetailPage } from './runs/RunRecordDetailPage';
@@ -14,6 +17,8 @@ import { RunRecordsPage } from './runs/RunRecordsPage';
 import { SettingsWorkbench } from './settings/SettingsWorkbench';
 import { navigateSophie, parseSophieRoute } from './navigation/sophieRoute';
 import type { ChatAnswer, Message, StreamChatRequest } from './types';
+import { KnowledgeBaseListPage } from './knowledge/KnowledgeBaseListPage';
+import { KnowledgeBasePage } from './knowledge/KnowledgeBasePage';
 
 function browserCoordinates(): Promise<{ latitude: number; longitude: number }> {
   return new Promise((resolve, reject) => {
@@ -41,6 +46,8 @@ export default function App() {
   const [runtimeOnline, setRuntimeOnline] = useState(false);
   const [locationAllowed, setLocationAllowed] = useState(true);
   const [notice, setNotice] = useState('');
+  const [agents, setAgents] = useState<AgentSummary[]>([]);
+  const [selectedAgentId, setSelectedAgentId] = useState('');
   const messagePane = useRef<HTMLDivElement>(null);
   const skipHistoryLoad = useRef<string | undefined>(undefined);
 
@@ -51,6 +58,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (route.kind !== 'chat') return;
+    void listAgents().then((items) => {
+      const published = items.filter((agent) => agent.status === 'published');
+      setAgents(published);
+      setSelectedAgentId((current) => current && !published.some((agent) => agent.agent_id === current) ? '' : current);
+    }).catch(() => setAgents([]));
+  }, [route.kind]);
+
+  useEffect(() => {
+    void listAgents().then((items) => setAgents(items.filter((agent) => agent.status === 'published'))).catch(() => setAgents([]));
     void getSophieSettings().then((result) => setLocationAllowed(result.settings.location_access === 'ask')).catch(() => setLocationAllowed(true));
     void listSessions().then((items) => {
       setRuntimeOnline(true);
@@ -121,7 +138,7 @@ export default function App() {
       };
       setMessages((current) => [...current, userMessage, assistant]);
 
-      const request: StreamChatRequest = { message: text, session_uuid: sessionId };
+      const request: StreamChatRequest = { message: text, session_uuid: sessionId, ...(selectedAgentId ? { agent_id: selectedAgentId } : {}) };
       let locationRequired = false;
       const onEvent = (name: string, payload: Record<string, any>) => {
         if (name === 'location_required') {
@@ -173,6 +190,11 @@ export default function App() {
             {messages.length === 0 ? <div className="conversation-empty"><span><Sparkles size={25} /></span><h2>今天想让我帮你做什么？</h2><p>可以聊天、查询实时信息，或执行已支持的本机任务。</p></div>
               : messages.map((message, index) => <ChatMessage key={message.message_uuid || `${message.role}-${index}`} message={message} />)}
           </section>
+          <AgentSelector agents={agents} value={selectedAgentId} onChange={(agentId) => {
+            setSelectedAgentId(agentId);
+            const name = agentId ? agents.find((agent) => agent.agent_id === agentId)?.name || agentId : 'Sophie';
+            setNotice(`已切换到 ${name}，后续消息使用该 Agent。`);
+          }} />
           <form className="continuous-composer" onSubmit={submit}>
             <textarea value={input} onChange={(e) => setInput(e.target.value)} placeholder="给 Sophie 发送消息" rows={2} aria-label="消息" />
             <button type="submit" aria-label="发送" disabled={sessionDiscoveryPending || sending || !input.trim()}><ArrowUp size={20} /></button>
@@ -183,6 +205,8 @@ export default function App() {
         {route.kind === 'runs' && <RunRecordsPage currentSessionId={activeSessionId} onNavigate={navigateSophie} />}
         {route.kind === 'run-detail' && <RunRecordDetailPage messageId={route.messageId} onNavigate={navigateSophie} />}
         {route.kind === 'settings' && <SettingsWorkbench onNavigate={navigateSophie} />}
+        {route.kind === 'knowledge-home' && <KnowledgeBaseListPage onNavigate={navigateSophie} />}
+        {route.kind === 'knowledge-detail' && <KnowledgeBasePage knowledgeBaseId={route.knowledgeBaseId} onNavigate={navigateSophie} />}
         {(route.kind.startsWith('agent') || route.kind.startsWith('component')) && <SophieStudio route={route} onNavigate={navigateSophie}><AgentWorkspace route={route} onNavigate={navigateSophie} /></SophieStudio>}
       </main>
     </div>

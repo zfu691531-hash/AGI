@@ -6,9 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from AGI.api.dependencies import get_sophie_local_user_id
+from AGI.api.agent_router import router as agent_router
 from AGI.api.voice_router import router as voice_router
 from AGI.api.registry_router import router as registry_router
 from AGI.api.registry_assistant_router import router as registry_assistant_router
+from AGI.api.knowledge_router import router as knowledge_router
 from AGI.config import agi_settings
 from AGI.models.db.drawing import AGIDrawingOutput
 from AGI.models.db.message import AGIMessage
@@ -37,8 +39,10 @@ from AGI.skills.defaults import build_default_skill_registry
 
 router = APIRouter(prefix="/agi", tags=["Sophie Compatibility"])
 router.include_router(voice_router)
+router.include_router(agent_router)
 router.include_router(registry_router)
 router.include_router(registry_assistant_router)
+router.include_router(knowledge_router)
 logger = logging.getLogger(__name__)
 AI_UNAVAILABLE_DETAIL = "AI service is unavailable. Check provider configuration or try again later."
 
@@ -238,6 +242,11 @@ def get_run(message_uuid: str, user_id: str = Depends(get_sophie_local_user_id))
 def chat(req: ChatRequest, user_id: str = Depends(get_sophie_local_user_id)):
     try:
         return {"data": AGIChatService().chat(user_id=user_id, req=req)}
+    except ValueError as exc:
+        if str(exc) in ("agent_not_published", "component_version_missing"):
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        logger.exception("AGI chat request failed")
+        raise HTTPException(status_code=502, detail=AI_UNAVAILABLE_DETAIL) from exc
     except Exception as exc:
         logger.exception("AGI chat request failed")
         raise HTTPException(status_code=502, detail=AI_UNAVAILABLE_DETAIL) from exc

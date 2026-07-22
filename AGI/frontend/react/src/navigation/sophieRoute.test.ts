@@ -6,6 +6,8 @@ describe('parseSophieRoute', () => {
     ['/', { kind: 'chat' }],
     ['/agent', { kind: 'agent-home' }],
     ['/agent/guide', { kind: 'agent-guide' }],
+    ['/agent/agents/writing-agent', { kind: 'agent-recipe', agentId: 'writing-agent' }],
+    ['/agent/agents/writing-agent/history', { kind: 'agent-recipe-history', agentId: 'writing-agent' }],
     ['/agent/components/prompt', { kind: 'component-collection', componentType: 'prompt' }],
     ['/agent/components/prompt/default-chat', { kind: 'component-detail', componentType: 'prompt', componentId: 'default-chat' }],
     ['/agent/components/prompt/chinese-writing/history', { kind: 'component-history', componentType: 'prompt', componentId: 'chinese-writing' }],

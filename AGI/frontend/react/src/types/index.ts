@@ -35,6 +35,12 @@ export interface Message {
 }
 
 export interface AnswerRuntime {
+  agent_id?: string;
+  agent_name?: string;
+  agent_version_id?: string;
+  agent_version_number?: number;
+  component_versions?: Record<string, string>;
+  knowledge?: { degraded?: boolean; degradation_reason?: string | null; citations?: Array<Record<string, unknown>> } | null;
   route?: string;
   provider?: string;
   model?: string;
@@ -174,6 +180,7 @@ export interface ChatStartPayload {
 
 export interface StreamChatRequest {
   message: string;
+  agent_id?: string;
   session_uuid?: string;
   is_thinking?: boolean;
   enable_voice_reply?: boolean;

@@ -15,6 +15,12 @@ function mergeRuntime(answer: ChatAnswer, payload: Record<string, any>): AnswerR
   const current = answer.runtime || { sources: [], steps: [] };
   return {
     ...current,
+    agent_id: payload.agent_id ?? current.agent_id,
+    agent_name: payload.agent_name ?? current.agent_name,
+    agent_version_id: payload.agent_version_id ?? current.agent_version_id,
+    agent_version_number: payload.agent_version_number ?? current.agent_version_number,
+    component_versions: payload.component_versions ?? current.component_versions,
+    knowledge: payload.knowledge ?? current.knowledge,
     route: payload.route ?? current.route,
     provider: payload.provider ?? current.provider,
     model: payload.model ?? current.model,
@@ -42,13 +48,19 @@ export function applyStreamEvent(answer: ChatAnswer, event: string, payload: Rec
 }
 
 export function visibleSources(sources: SkillSource[] = []): SkillSource[] {
-  return sources.filter((source) => /^https?:\/\//i.test(source.url || ''));
+  return sources.filter((source) => /^https?:\/\//i.test(source.url || '') || source.source_type === 'knowledge_document');
 }
 
 export function formatRouteSummary(runtime?: AnswerRuntime | null): string {
   if (!runtime?.route) return '自动调度';
   const duration = runtime.duration_ms != null ? ` · ${runtime.duration_ms}ms` : '';
   return `${ROUTE_LABELS[runtime.route] || runtime.route}${duration}`;
+}
+
+export function formatAgentTrace(runtime?: AnswerRuntime | null): string {
+  if (!runtime?.agent_name) return '';
+  if (runtime.agent_version_number == null) return runtime.agent_name;
+  return `${runtime.agent_name} · v${runtime.agent_version_number}`;
 }
 
 export function repairSuggestion(error?: string, route?: string): string {

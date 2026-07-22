@@ -2,13 +2,17 @@ export type SophieRoute =
   | { kind: 'chat' }
   | { kind: 'agent-home' }
   | { kind: 'agent-guide' }
+  | { kind: 'agent-recipe'; agentId: string }
+  | { kind: 'agent-recipe-history'; agentId: string }
   | { kind: 'component-collection'; componentType: string }
   | { kind: 'component-detail'; componentType: string; componentId: string }
   | { kind: 'component-history'; componentType: string; componentId: string }
   | { kind: 'tasks' }
   | { kind: 'runs' }
   | { kind: 'run-detail'; messageId: string }
-  | { kind: 'settings' };
+  | { kind: 'settings' }
+  | { kind: 'knowledge-home' }
+  | { kind: 'knowledge-detail'; knowledgeBaseId: string };
 
 export function parseSophieRoute(pathname: string): SophieRoute {
   const segments = pathname.split('/').filter(Boolean);
@@ -17,9 +21,17 @@ export function parseSophieRoute(pathname: string): SophieRoute {
   if (segments.length === 1 && segments[0] === 'runs') return { kind: 'runs' };
   if (segments.length === 2 && segments[0] === 'runs') return { kind: 'run-detail', messageId: segments[1] };
   if (segments.length === 1 && segments[0] === 'settings') return { kind: 'settings' };
+  if (segments.length === 1 && segments[0] === 'knowledge') return { kind: 'knowledge-home' };
+  if (segments.length === 2 && segments[0] === 'knowledge') return { kind: 'knowledge-detail', knowledgeBaseId: segments[1] };
   if (segments[0] !== 'agent') return { kind: 'chat' };
   if (segments.length === 1) return { kind: 'agent-home' };
   if (segments.length === 2 && segments[1] === 'guide') return { kind: 'agent-guide' };
+  if (segments.length === 4 && segments[1] === 'agents' && segments[3] === 'history') {
+    return { kind: 'agent-recipe-history', agentId: segments[2] };
+  }
+  if (segments.length === 3 && segments[1] === 'agents') {
+    return { kind: 'agent-recipe', agentId: segments[2] };
+  }
   if (segments.length === 3 && segments[1] === 'components') {
     return { kind: 'component-collection', componentType: segments[2] };
   }

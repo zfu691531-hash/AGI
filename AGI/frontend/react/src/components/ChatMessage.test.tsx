@@ -41,4 +41,12 @@ describe('ChatMessage', () => {
 
     expect(screen.getByText('重点').tagName).toBe('STRONG');
   });
+
+  it('shows custom agent trace and hides metadata for default Sophie', () => {
+    const { rerender } = render(<ChatMessage message={{ ...answer, runtime: { ...answer.runtime!, agent_name: '写作助手', agent_version_id: 'agent-v1', agent_version_number: 1 } }} />);
+    expect(screen.getByText('写作助手 · v1')).toBeInTheDocument();
+
+    rerender(<ChatMessage message={answer} />);
+    expect(screen.queryByText(/Agent|agent-v1|写作助手/)).not.toBeInTheDocument();
+  });
 });

@@ -12,6 +12,7 @@ export function SophieTopbar({ currentPath, runtimeOnline, onNavigate }: Props) 
     { label: '对话', path: '/' },
     { label: '任务', path: '/tasks' },
     { label: 'Agent', path: '/agent' },
+    { label: '知识库', path: '/knowledge' },
     { label: '运行记录', path: '/runs' },
     { label: '设置', path: '/settings' },
   ];

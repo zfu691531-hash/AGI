@@ -12,7 +12,9 @@ from typing import Generator
 
 from AGI.models.db.message import AGIMessage
 from AGI.models.schemas import ChatRequest
+from AGI.agents.runtime import agent_runtime
 from AGI.providers.provider_factory import create_chat_provider
+from AGI.services.agent_runtime import AgentRequestRuntime, ResolvedAgent
 from AGI.services.memory_service import AGIMemoryService
 from AGI.services.session_service import AGISessionService
 from AGI.skills.core.base import SkillContext
@@ -20,6 +22,7 @@ from AGI.skills.core.executor import SkillExecutor
 from AGI.skills.core.router import SkillRouter
 from AGI.skills.defaults import build_default_skill_registry
 from AGI.registry.runtime import registry_runtime
+from AGI.registry.service import MySQLRegistryStore
 from AGI.registry.schemas import RegistrySnapshot, RequestScope
 from AGI.registry.validation import compose_prompts
 from Sophie.services.request_orchestrator import DirectResponse, SophieRequestOrchestrator
@@ -29,6 +32,7 @@ from Sophie.context.schemas import ContextPack
 from Sophie.security.local_gate import LocalSafetyGate
 from Sophie.agent.runtime import SophieAgentLoop
 from Sophie.mcp.gateway import LocalMCPGateway
+from Sophie.knowledge.retrieval import AgentKnowledgeRuntime
 
 logger = logging.getLogger(__name__)
 AI_UNAVAILABLE_MESSAGE = "抱歉，AI 服务暂时不可用，请检查模型密钥或稍后重试。"
@@ -45,16 +49,19 @@ class AGIChatService:
         self.skill_executor = SkillExecutor(self.skill_registry)
         self.agent_loop = SophieAgentLoop(LocalMCPGateway(self.skill_registry, self.skill_executor))
         self.context_assembler = SophieContextAssembler()
-        self.registry_snapshot = registry_runtime.pin_request()
-        self.registry_trace = self._registry_trace(self.registry_snapshot)
+        self.agent_request_runtime = AgentRequestRuntime(agent_runtime, MySQLRegistryStore())
+        self.agent_knowledge_runtime = AgentKnowledgeRuntime()
 
     def chat(self, user_id: str, req: ChatRequest) -> dict:
         started = time.time()
+        snapshot, resolved_agent, registry_trace = self._pin_request_runtime(req)
         session = self.session_service.get_or_create(user_id, req.session_uuid, model_name=req.model_name)
         user_message = self._save_message(session.session_uuid, user_id, "user", req.message)
         self.memory_service.save_message_to_short_memory(user_message)
 
         decision = self.sophie_orchestrator.route(req.message)
+        if resolved_agent.agent_version and decision.kind.value in ("weather", "desktop_action"):
+            return self._blocked_agent_capability(session.session_uuid, user_id, resolved_agent.trace, registry_trace)
         direct = self.sophie_orchestrator.handle(
             req.message,
             user_id,
@@ -71,6 +78,8 @@ class AGIChatService:
                 direct=direct,
                 req=req,
                 started=started,
+                registry_trace=registry_trace,
+                agent_trace=resolved_agent.trace,
             )
 
         agent_run = self._execute_skills(
@@ -79,10 +88,13 @@ class AGIChatService:
             user_message.message_uuid,
             req,
             is_online_search=decision.requires_online,
+            allowed_skill_ids=resolved_agent.skill_component_ids if resolved_agent.agent_version else None,
         )
-        skill_results = list(agent_run.results)
-        agent_trace = agent_run.trace
+        skill_results, agent_trace = self._skill_run_parts(agent_run)
         sources = self._collect_sources(skill_results)
+        knowledge = self._retrieve_knowledge(user_id, req)
+        knowledge_sources = self._knowledge_sources(knowledge)
+        sources.extend(knowledge_sources)
         context_pack = self.context_assembler.assemble(
             user_id=user_id,
             session_uuid=session.session_uuid,
@@ -90,6 +102,7 @@ class AGIChatService:
             skill_results=skill_results,
         )
         decision = self._decision_for_context(decision, context_pack)
+        decision = self._decision_for_private_knowledge(decision, knowledge)
         chat_provider, fallback_provider = self._providers_for_decision(decision)
         context_text = self.context_assembler.compile(
             context_pack,
@@ -106,11 +119,17 @@ class AGIChatService:
         )
         recalled = context_pack.recalled_memories
         messages = self._apply_registry_prompts(
-            messages, self.registry_snapshot, decision,
+            messages, snapshot, decision,
             provider=self._provider_name(chat_provider), model=chat_provider.model_name,
+            agent_id=req.agent_id,
+            component_ids=resolved_agent.prompt_component_ids if resolved_agent.agent_version else None,
         )
-        self.registry_trace = self._registry_trace(self.registry_snapshot, prompt_ids=self._matching_prompt_ids(
-            self.registry_snapshot, decision, self._provider_name(chat_provider), chat_provider.model_name,
+        messages = self.agent_request_runtime.apply_to_messages(messages, resolved_agent)
+        messages = self._apply_knowledge_context(messages, knowledge)
+        registry_trace = self._registry_trace(snapshot, prompt_ids=self._matching_prompt_ids(
+            snapshot, decision, self._provider_name(chat_provider), chat_provider.model_name,
+            agent_id=req.agent_id,
+            component_ids=resolved_agent.prompt_component_ids if resolved_agent.agent_version else None,
         ))
         messages = self._prepare_cloud_messages(messages, decision)
         try:
@@ -136,6 +155,7 @@ class AGIChatService:
                     chat_provider = fallback_provider
                     answer = chat_provider.chat(messages, enable_thinking=False, enable_search=False)
             duration_ms = int((time.time() - started) * 1000)
+            sources = self._validated_cited_sources(answer, sources)
             if decision.route is ProcessingRoute.CLOUD_SEARCH:
                 sources = self._resolve_search_sources(answer, req.message, sources)
             effective_route = self._effective_route(decision, chat_provider)
@@ -154,10 +174,12 @@ class AGIChatService:
                     "sources": sources,
                     "steps": [result.to_dict() for result in skill_results],
                     "desktop_action": None,
-                    "registry": self.registry_trace,
+                    "registry": registry_trace,
                     "context": context_pack.trace_dict(),
                     "agent": agent_trace,
                     "timing": self._provider_timing(chat_provider),
+                    "knowledge": self._knowledge_trace(knowledge),
+                    **resolved_agent.trace,
                 },
             )
             self.memory_service.save_message_to_short_memory(assistant_message)
@@ -171,20 +193,37 @@ class AGIChatService:
                 "sources": sources,
                 "skill_runs": [result.to_dict() for result in skill_results],
                 "notes_created": [],
-                "document_refs": [],
+                "document_refs": knowledge_sources,
                 "voice_reply": voice_reply,
                 "route": effective_route,
                 "provider": self._provider_name(chat_provider),
                 "model": chat_provider.model_name,
-                "registry": self.registry_trace,
+                "registry": registry_trace,
                 "context": context_pack.trace_dict(),
                 "agent": agent_trace,
                 "timing": self._provider_timing(chat_provider),
+                "knowledge": self._knowledge_trace(knowledge),
+                **resolved_agent.trace,
                 "duration_ms": duration_ms,
             }
         except Exception as exc:
             logger.error("AGI chat failed: %s", exc, exc_info=True)
             duration_ms = int((time.time() - started) * 1000)
+            failure_runtime = {
+                "route": decision.route.value,
+                "provider": self._provider_name(chat_provider),
+                "model": getattr(chat_provider, "model_name", None),
+                "sources": sources,
+                "steps": [result.to_dict() for result in skill_results],
+                "registry": registry_trace,
+                "context": context_pack.trace_dict(),
+                "agent": agent_trace,
+                "knowledge": self._knowledge_trace(knowledge),
+                "timing": self._provider_timing(chat_provider),
+                "error_code": "cloud_provider_unavailable",
+                "error": {"type": type(exc).__name__, "message": str(exc)[:500]},
+                **resolved_agent.trace,
+            }
             self._save_message(
                 session.session_uuid,
                 user_id,
@@ -193,24 +232,35 @@ class AGIChatService:
                 model_name=getattr(chat_provider, "model_name", None),
                 duration_ms=duration_ms,
                 status="failed",
-                runtime={
-                    "route": decision.route.value,
-                    "provider": self._provider_name(chat_provider),
-                    "model": getattr(chat_provider, "model_name", None),
-                    "sources": sources,
-                    "steps": [result.to_dict() for result in skill_results],
-                    "registry": self.registry_trace,
-                    "context": context_pack.trace_dict(),
-                    "agent": agent_trace,
-                    "timing": self._provider_timing(chat_provider),
-                    "error": {"type": type(exc).__name__, "message": str(exc)[:500]},
-                },
+                runtime=failure_runtime,
             )
             raise
 
     def stream_chat(self, user_id: str, req: ChatRequest) -> Generator[bytes, None, None]:
         started = time.time()
+        try:
+            snapshot, resolved_agent, registry_trace = self._pin_request_runtime(req)
+        except ValueError as exc:
+            code = str(exc)
+            if code not in ("agent_not_published", "component_version_missing"):
+                raise
+            yield self._event("error", {"code": code, "message": code})
+            return
         decision = self.sophie_orchestrator.route(req.message)
+        if resolved_agent.agent_version and decision.kind.value in ("weather", "desktop_action"):
+            session = self.session_service.get_or_create(user_id, req.session_uuid, model_name=req.model_name)
+            user_message = self._save_message(session.session_uuid, user_id, "user", req.message)
+            self.memory_service.save_message_to_short_memory(user_message)
+            denied = self._blocked_agent_capability(
+                session.session_uuid, user_id, resolved_agent.trace, registry_trace,
+            )
+            yield self._event("error", {
+                "code": denied["error_code"], "message": denied["answer"],
+                "message_uuid": denied["message_uuid"], "route": denied["route"],
+                "provider": denied["provider"], "model": denied["model"],
+                "registry": denied["registry"], **resolved_agent.trace,
+            })
+            return
         if (
             decision.needs_location
             and req.latitude is None
@@ -244,6 +294,8 @@ class AGIChatService:
                 direct=direct,
                 req=req,
                 started=started,
+                registry_trace=registry_trace,
+                agent_trace=resolved_agent.trace,
             )
             return
 
@@ -253,10 +305,13 @@ class AGIChatService:
             user_message.message_uuid,
             req,
             is_online_search=decision.requires_online,
+            allowed_skill_ids=resolved_agent.skill_component_ids if resolved_agent.agent_version else None,
         )
-        skill_results = list(agent_run.results)
-        agent_trace = agent_run.trace
+        skill_results, agent_trace = self._skill_run_parts(agent_run)
         sources = self._collect_sources(skill_results)
+        knowledge = self._retrieve_knowledge(user_id, req)
+        knowledge_sources = self._knowledge_sources(knowledge)
+        sources.extend(knowledge_sources)
         context_pack = self.context_assembler.assemble(
             user_id=user_id,
             session_uuid=session.session_uuid,
@@ -264,6 +319,7 @@ class AGIChatService:
             skill_results=skill_results,
         )
         decision = self._decision_for_context(decision, context_pack)
+        decision = self._decision_for_private_knowledge(decision, knowledge)
         chat_provider, fallback_provider = self._providers_for_decision(decision)
         context_text = self.context_assembler.compile(
             context_pack,
@@ -280,11 +336,17 @@ class AGIChatService:
         )
         recalled = context_pack.recalled_memories
         messages = self._apply_registry_prompts(
-            messages, self.registry_snapshot, decision,
+            messages, snapshot, decision,
             provider=self._provider_name(chat_provider), model=chat_provider.model_name,
+            agent_id=req.agent_id,
+            component_ids=resolved_agent.prompt_component_ids if resolved_agent.agent_version else None,
         )
-        self.registry_trace = self._registry_trace(self.registry_snapshot, prompt_ids=self._matching_prompt_ids(
-            self.registry_snapshot, decision, self._provider_name(chat_provider), chat_provider.model_name,
+        messages = self.agent_request_runtime.apply_to_messages(messages, resolved_agent)
+        messages = self._apply_knowledge_context(messages, knowledge)
+        registry_trace = self._registry_trace(snapshot, prompt_ids=self._matching_prompt_ids(
+            snapshot, decision, self._provider_name(chat_provider), chat_provider.model_name,
+            agent_id=req.agent_id,
+            component_ids=resolved_agent.prompt_component_ids if resolved_agent.agent_version else None,
         ))
         messages = self._prepare_cloud_messages(messages, decision)
 
@@ -299,12 +361,16 @@ class AGIChatService:
                 "sources": sources,
                 "skill_runs": [result.to_dict() for result in skill_results],
                 "notes_created": [],
-                "document_refs": [],
+                "document_refs": knowledge_sources,
+                "knowledge": self._knowledge_trace(knowledge),
                 "route": decision.route.value,
                 "provider": self._provider_name(chat_provider),
                 "model": chat_provider.model_name,
+                "registry": registry_trace,
                 "context": context_pack.trace_dict(),
                 "agent": agent_trace,
+                "knowledge": self._knowledge_trace(knowledge),
+                **resolved_agent.trace,
             },
         )
         answer_parts = []
@@ -345,6 +411,7 @@ class AGIChatService:
 
             answer = "".join(answer_parts)
             duration_ms = int((time.time() - started) * 1000)
+            sources = self._validated_cited_sources(answer, sources)
             if decision.route is ProcessingRoute.CLOUD_SEARCH:
                 sources = self._resolve_search_sources(answer, req.message, sources)
             effective_route = self._effective_route(decision, chat_provider)
@@ -364,10 +431,12 @@ class AGIChatService:
                     "sources": sources,
                     "steps": [result.to_dict() for result in skill_results],
                     "desktop_action": None,
-                    "registry": self.registry_trace,
+                    "registry": registry_trace,
                     "context": context_pack.trace_dict(),
                     "agent": agent_trace,
                     "timing": self._provider_timing(chat_provider),
+                    "knowledge": self._knowledge_trace(knowledge),
+                    **resolved_agent.trace,
                 },
             )
             self.memory_service.save_message_to_short_memory(assistant_message)
@@ -382,10 +451,12 @@ class AGIChatService:
                 "provider": self._provider_name(chat_provider),
                 "model": chat_provider.model_name,
                 "duration_ms": duration_ms,
-                "registry": self.registry_trace,
+                "registry": registry_trace,
                 "context": context_pack.trace_dict(),
                 "agent": agent_trace,
                 "timing": self._provider_timing(chat_provider),
+                "knowledge": self._knowledge_trace(knowledge),
+                **resolved_agent.trace,
             })
         except Exception as exc:
             logger.error("AGI stream chat failed: %s", exc, exc_info=True)
@@ -406,21 +477,42 @@ class AGIChatService:
                     "model": getattr(chat_provider, "model_name", None),
                     "sources": sources,
                     "steps": [result.to_dict() for result in skill_results],
-                    "registry": self.registry_trace,
+                    "registry": registry_trace,
                     "context": context_pack.trace_dict(),
                     "agent": agent_trace,
                     "timing": self._provider_timing(chat_provider),
+                    "knowledge": self._knowledge_trace(knowledge),
+                    "error_code": "cloud_provider_unavailable",
                     "error": {"type": type(exc).__name__, "message": str(exc)[:500]},
+                    **resolved_agent.trace,
                 },
             )
             yield self._event("error", {
-                "message": failure_message, "message_uuid": assistant_uuid,
-                "route": decision.route.value, "duration_ms": duration_ms,
+                "code": "cloud_provider_unavailable", "message": failure_message,
+                "message_uuid": assistant_uuid, "route": decision.route.value,
+                "provider": self._provider_name(chat_provider),
+                "model": getattr(chat_provider, "model_name", None),
+                "registry": registry_trace,
+                "duration_ms": duration_ms,
+                **resolved_agent.trace,
             })
 
     @staticmethod
     def _event(event_type: str, payload: dict) -> bytes:
         return f"event: {event_type}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+
+    def _pin_request_runtime(
+        self, req: ChatRequest,
+    ) -> tuple[RegistrySnapshot, ResolvedAgent, dict]:
+        snapshot = registry_runtime.pin_request()
+        resolved_agent = self.agent_request_runtime.resolve(req.agent_id, snapshot)
+        snapshot = resolved_agent.registry_snapshot or snapshot
+        return snapshot, resolved_agent, self._registry_trace(snapshot)
+
+    def _blocked_agent_capability(self, session_uuid, user_id, agent_trace, registry_trace):
+        runtime = {"route": "blocked", "provider": None, "model": None, "error_code": "agent_capability_not_allowed", "registry": registry_trace, **agent_trace}
+        message = self._save_message(session_uuid, user_id, "assistant", "agent_capability_not_allowed", status="failed", runtime=runtime)
+        return {"session_uuid": session_uuid, "message_uuid": message.message_uuid, "answer": "agent_capability_not_allowed", **runtime}
 
     @staticmethod
     def _providers_for_decision(decision: RouteDecision):
@@ -481,6 +573,22 @@ class AGIChatService:
         )
 
     @staticmethod
+    def _decision_for_private_knowledge(decision: RouteDecision, knowledge) -> RouteDecision:
+        """Keep an Agent's user-owned knowledge-base excerpts on the local model."""
+        if knowledge is None or not getattr(knowledge, "citations", ()):
+            return decision
+        return replace(
+            decision,
+            route=ProcessingRoute.LOCAL_MODEL,
+            requires_online=False,
+            profile=replace(
+                decision.profile,
+                requires_realtime=False,
+                requires_reasoning=False,
+            ),
+        )
+
+    @staticmethod
     def _prepend(first, iterator):
         yield first
         yield from iterator
@@ -524,50 +632,76 @@ class AGIChatService:
     def _apply_registry_prompts(
         messages: list[dict], snapshot: RegistrySnapshot, decision: RouteDecision,
         provider: str | None = None, model: str | None = None,
+        agent_id: str | None = None, component_ids: tuple[str, ...] | None = None,
     ) -> list[dict]:
         composition = compose_prompts(snapshot, RequestScope(
             route=decision.kind.value,
             provider=provider,
             model=model,
             task=decision.kind.value,
-        ))
+            agent=agent_id,
+        ), component_ids=component_ids)
         if not composition.content:
             return messages
         return [{"role": "system", "content": composition.content}, *messages]
 
     @staticmethod
-    def _matching_prompt_ids(snapshot: RegistrySnapshot, decision: RouteDecision, provider: str | None, model: str | None) -> tuple[str, ...]:
+    def _matching_prompt_ids(
+        snapshot: RegistrySnapshot, decision: RouteDecision,
+        provider: str | None, model: str | None,
+        agent_id: str | None = None, component_ids: tuple[str, ...] | None = None,
+    ) -> tuple[str, ...]:
         return compose_prompts(snapshot, RequestScope(
-            route=decision.kind.value, provider=provider, model=model, task=decision.kind.value,
-        )).prompt_ids
+            route=decision.kind.value, provider=provider, model=model,
+            task=decision.kind.value, agent=agent_id,
+        ), component_ids=component_ids).prompt_ids
 
     @staticmethod
     def _prepare_cloud_messages(messages: list[dict], decision: RouteDecision) -> list[dict]:
-        if decision.route is ProcessingRoute.LOCAL_MODEL:
+        cloud_routes = {
+            ProcessingRoute.CLOUD_FAST,
+            ProcessingRoute.CLOUD_REASONING,
+            ProcessingRoute.CLOUD_SEARCH,
+        }
+        if decision.route not in cloud_routes:
             return messages
+        prepared = list(messages)
+        if decision.route is ProcessingRoute.CLOUD_SEARCH:
+            instruction = {
+                "role": "system",
+                "content": (
+                    "这是实时搜索请求。必须使用搜索结果回答，并在答案末尾列出每个实际来源的标题和完整 URL。"
+                    "如果无法提供至少一个可点击的完整 URL，必须明确回答无法提供实时来源，不得使用旧知识猜测。"
+                ),
+            }
+            if AGIChatService._is_news_like_request(decision.safe_text):
+                instruction["content"] += (
+                    "这是新闻类请求，只能基于系统上下文中带发布时间的新闻检索条目陈述新闻事实；"
+                    "不得补充条目之外的事件、日期、版本或发布状态。"
+                )
+            if (
+                prepared
+                and prepared[0].get("role") == "system"
+                and str(prepared[0].get("content", "")).startswith("系统安全规则：")
+            ):
+                prepared[0] = {
+                    **prepared[0],
+                    "content": f"{instruction['content']}\n{prepared[0]['content']}",
+                }
+            else:
+                prepared.insert(0, instruction)
+
+        # This is the final boundary before every cloud provider invocation.
+        # Redact every emitted message after personality, registry, history,
+        # ContextPack and Agent knowledge have all been composed.
         gate = LocalSafetyGate()
-        messages = [
+        return [
             {
                 **message,
                 "content": gate.inspect(str(message.get("content", ""))).safe_text,
             }
-            for message in messages
+            for message in prepared
         ]
-        if decision.route is not ProcessingRoute.CLOUD_SEARCH:
-            return messages
-        instruction = {
-            "role": "system",
-            "content": (
-                "这是实时搜索请求。必须使用搜索结果回答，并在答案末尾列出每个实际来源的标题和完整 URL。"
-                "如果无法提供至少一个可点击的完整 URL，必须明确回答无法提供实时来源，不得使用旧知识猜测。"
-            ),
-        }
-        if AGIChatService._is_news_like_request(decision.safe_text):
-            instruction["content"] += (
-                "这是新闻类请求，只能基于系统上下文中带发布时间的新闻检索条目陈述新闻事实；"
-                "不得补充条目之外的事件、日期、版本或发布状态。"
-            )
-        return [instruction, *messages]
 
     def _complete_direct_chat(
         self,
@@ -577,6 +711,8 @@ class AGIChatService:
         direct: DirectResponse,
         req: ChatRequest,
         started: float,
+        registry_trace: dict,
+        agent_trace: dict,
     ) -> dict:
         voice_reply = self._synthesize_voice_reply(direct.answer, req)
         duration_ms = int((time.time() - started) * 1000)
@@ -587,8 +723,9 @@ class AGIChatService:
             "sources": direct.sources,
             "steps": direct.skill_runs,
             "desktop_action": direct.desktop_action,
-            "registry": self.registry_trace,
+            "registry": registry_trace,
             "error": direct.error_msg if not direct.success else None,
+            **agent_trace,
         }
         assistant_message = self._save_message(
             session_uuid,
@@ -619,6 +756,7 @@ class AGIChatService:
             "route": direct.route,
             "provider": direct.provider,
             "duration_ms": duration_ms,
+            **agent_trace,
         }
 
     def _stream_direct_chat(
@@ -628,6 +766,8 @@ class AGIChatService:
         direct: DirectResponse,
         req: ChatRequest,
         started: float,
+        registry_trace: dict,
+        agent_trace: dict,
     ) -> Generator[bytes, None, None]:
         assistant_uuid = uuid.uuid4().hex
         yield self._event(
@@ -644,7 +784,8 @@ class AGIChatService:
                 "desktop_action": direct.desktop_action,
                 "route": direct.route,
                 "provider": direct.provider,
-                "registry": self.registry_trace,
+                "registry": registry_trace,
+                **agent_trace,
             },
         )
         voice_reply = self._synthesize_voice_reply(direct.answer, req)
@@ -656,8 +797,9 @@ class AGIChatService:
             "sources": direct.sources,
             "steps": direct.skill_runs,
             "desktop_action": direct.desktop_action,
-            "registry": self.registry_trace,
+            "registry": registry_trace,
             "error": direct.error_msg if not direct.success else None,
+            **agent_trace,
         }
         assistant_message = self._save_message(
             session_uuid,
@@ -691,7 +833,8 @@ class AGIChatService:
                 "route": direct.route,
                 "provider": direct.provider,
                 "duration_ms": duration_ms,
-                "registry": self.registry_trace,
+                "registry": registry_trace,
+                **agent_trace,
             },
         )
 
@@ -747,6 +890,7 @@ class AGIChatService:
         message_uuid: str,
         req: ChatRequest,
         is_online_search: bool = False,
+        allowed_skill_ids: tuple[str, ...] | None = None,
     ):
         context = SkillContext(
             user_id=user_id,
@@ -757,7 +901,25 @@ class AGIChatService:
             is_online_search=is_online_search,
         )
         skill_names = self.skill_router.route(req.message, context=context)
-        return self.agent_loop.run(context, skill_names)
+        if allowed_skill_ids is not None:
+            allowed = set(allowed_skill_ids)
+            skill_names = [name for name in skill_names if name in allowed]
+        agent_loop = getattr(self, "agent_loop", None)
+        if agent_loop is None:
+            return self.skill_executor.execute(skill_names, context)
+        return agent_loop.run(context, skill_names)
+
+    @staticmethod
+    def _skill_run_parts(agent_run) -> tuple[list, dict]:
+        if hasattr(agent_run, "results") and hasattr(agent_run, "trace"):
+            return list(agent_run.results), dict(agent_run.trace)
+        return list(agent_run or ()), {
+            "version": "agent-loop-v1",
+            "max_iterations": 4,
+            "iterations": 0,
+            "stop_reason": "no_bounded_run",
+            "calls": [],
+        }
 
     @staticmethod
     def _collect_sources(skill_results) -> list[dict]:
@@ -765,6 +927,67 @@ class AGIChatService:
         for result in skill_results:
             sources.extend(source.to_dict() for source in result.sources)
         return sources
+
+    def _retrieve_knowledge(self, user_id: str, req: ChatRequest):
+        if not req.agent_id:
+            return None
+        try:
+            return self.agent_knowledge_runtime.retrieve(user_id, req.agent_id, req.message)
+        except Exception as exc:
+            logger.warning("Agent knowledge retrieval degraded: %s", exc)
+            from Sophie.knowledge.schemas import RetrievalResult
+            return RetrievalResult(query=req.message, citations=(), degraded=True, degradation_reason="knowledge_retrieval_unavailable")
+
+    @staticmethod
+    def _apply_knowledge_context(messages: list[dict], result) -> list[dict]:
+        if result is None:
+            return messages
+        context = AgentKnowledgeRuntime.context_message(result)
+        if context is None:
+            return messages
+        last_user = next((index for index in range(len(messages) - 1, -1, -1) if messages[index].get("role") == "user"), len(messages))
+        return [*messages[:last_user], context, *messages[last_user:]]
+
+    @staticmethod
+    def _knowledge_sources(result) -> list[dict]:
+        if result is None:
+            return []
+        return [{
+            "title": item.filename,
+            "url": None,
+            "source_type": "knowledge_document",
+            "snippet": item.content[:500],
+            "metadata": {
+                "citation_id": item.citation_id,
+                "knowledge_base_id": item.knowledge_base_id,
+                "document_id": item.document_id,
+                "document_revision": item.document_revision,
+                "index_version": item.index_version,
+                "chunk_id": item.chunk_id,
+                "page_number": item.page_number,
+                "section_path": item.section_path,
+                "score": item.score,
+            },
+        } for item in result.citations]
+
+    @staticmethod
+    def _knowledge_trace(result) -> dict | None:
+        if result is None:
+            return None
+        return {
+            "degraded": result.degraded,
+            "degradation_reason": result.degradation_reason,
+            "citations": [item.model_dump(exclude={"content"}) for item in result.citations],
+        }
+
+    @staticmethod
+    def _validated_cited_sources(answer: str, sources: list[dict]) -> list[dict]:
+        cited = set(re.findall(r"\[(K\d+)\]", answer or ""))
+        return [
+            source for source in sources
+            if source.get("source_type") != "knowledge_document"
+            or source.get("metadata", {}).get("citation_id") in cited
+        ]
 
     @staticmethod
     def _registry_trace(snapshot, prompt_ids: tuple[str, ...] | None = None) -> dict:

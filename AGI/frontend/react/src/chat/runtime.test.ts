@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ChatAnswer } from '../types';
-import { applyStreamEvent, formatRouteSummary, repairSuggestion, visibleSources } from './runtime';
+import { applyStreamEvent, formatAgentTrace, formatRouteSummary, repairSuggestion, visibleSources } from './runtime';
 
 const answer = (id: string): ChatAnswer => ({
   message_uuid: id,
@@ -44,6 +44,22 @@ describe('answer runtime reducer', () => {
     expect(formatRouteSummary(routed.runtime)).toBe('本地模型');
   });
 
+  it('merges agent trace from message_start', () => {
+    const next = applyStreamEvent(answer('a'), 'message_start', {
+      agent_id: 'writing-agent',
+      agent_name: '写作助手',
+      agent_version_id: 'agent-v1',
+      component_versions: { prompt: 'prompt-v1' },
+    });
+
+    expect(next.runtime).toMatchObject({
+      agent_id: 'writing-agent',
+      agent_name: '写作助手',
+      agent_version_id: 'agent-v1',
+      component_versions: { prompt: 'prompt-v1' },
+    });
+  });
+
   it('marks an error as terminal and offers a scoped suggestion', () => {
     const failed = applyStreamEvent(answer('a'), 'error', { message: '实时来源不可用', route: 'cloud_search' });
 
@@ -62,5 +78,11 @@ describe('answer runtime reducer', () => {
 
   it('formats routes in plain Chinese', () => {
     expect(formatRouteSummary({ route: 'weather_tool', provider: 'open-meteo', duration_ms: 20, sources: [], steps: [] })).toBe('天气工具 · 20ms');
+  });
+
+  it('formats the numeric Agent version from trace metadata', () => {
+    expect(formatAgentTrace({ agent_name: '写作助手', agent_version_id: 'random-uuid-no-number', agent_version_number: 7, sources: [], steps: [] })).toBe('写作助手 · v7');
+    expect(formatAgentTrace({ agent_name: '写作助手', agent_version_id: 'random-uuid-99', sources: [], steps: [] })).toBe('写作助手');
+    expect(formatAgentTrace({ sources: [], steps: [] })).toBe('');
   });
 });
