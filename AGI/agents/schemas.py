@@ -13,6 +13,21 @@ class AgentModelPolicy(BaseModel):
     route_preference: Literal["auto", "local", "cloud"] = "auto"
 
 
+class AgentActivationPolicy(BaseModel):
+    mode: Literal["sophie_decides", "explicit_only", "sophie_or_explicit"] = "sophie_or_explicit"
+    delegation_description: str = Field(
+        default="在任务与此 Agent 的职责明显匹配时启用。",
+        min_length=1,
+        max_length=500,
+    )
+    trigger_phrases: tuple[str, ...] = Field(default=(), max_length=20)
+
+    @field_validator("trigger_phrases")
+    @classmethod
+    def normalize_trigger_phrases(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(value.strip() for value in values if value.strip()))
+
+
 class AgentDraft(BaseModel):
     agent_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,99}$")
     name: str = Field(min_length=1, max_length=100)
@@ -21,8 +36,11 @@ class AgentDraft(BaseModel):
     status: Literal["draft", "published", "archived"] = "draft"
     personality: AgentPersonality
     model_policy: AgentModelPolicy = AgentModelPolicy()
+    activation_policy: AgentActivationPolicy = AgentActivationPolicy()
     prompt_version_ids: tuple[str, ...] = ()
     skill_version_ids: tuple[str, ...] = ()
+    tool_version_ids: tuple[str, ...] = ()
+    mcp_tool_version_ids: tuple[str, ...] = ()
     test_cases: tuple[str, ...] = Field(min_length=1, max_length=20)
 
     @field_validator("name")
@@ -61,3 +79,5 @@ class AgentSummary(BaseModel):
     avatar: str
     status: Literal["draft", "published", "archived"]
     current_version_id: str | None = None
+    capability_counts: dict[str, int] = Field(default_factory=dict)
+    activation_mode: Literal["sophie_decides", "explicit_only", "sophie_or_explicit"] = "sophie_or_explicit"

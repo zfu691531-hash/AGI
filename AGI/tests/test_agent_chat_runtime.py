@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from AGI.agents.runtime import AgentRuntime
-from AGI.agents.schemas import AgentPersonality, AgentVersion
+from AGI.agents.schemas import AgentActivationPolicy, AgentPersonality, AgentVersion
 from AGI.models.schemas import ChatRequest
 from AGI.registry.schemas import RegistryComponentDraft, RegistryComponentVersion, RegistrySnapshot, RequestScope
 from AGI.registry.validation import compose_prompts
@@ -113,7 +113,38 @@ def test_selected_agent_adds_personality_and_resolves_fixed_components(runtime, 
             "writing-prompt": "prompt-version-1",
             "news_research": "skill-version-1",
         },
+        "delegation_source": "user_selected",
     }
+
+
+def test_sophie_delegates_to_matching_published_agent(agent_version):
+    published = AgentRuntime()
+    published.load(agent_version.model_copy(update={
+        "activation_policy": AgentActivationPolicy(**{
+            "mode": "sophie_or_explicit",
+            "delegation_description": "处理中文写作与润色",
+            "trigger_phrases": ("润色", "周报"),
+        }),
+    }))
+    runtime = AgentRequestRuntime(published)
+
+    assert runtime.select(None, "请帮我润色这份周报") == ("writing-agent", "sophie_delegated")
+    assert runtime.select(None, "今天天气如何") == (None, "sophie_default")
+
+
+def test_explicit_only_agent_requires_user_instruction(agent_version):
+    published = AgentRuntime()
+    published.load(agent_version.model_copy(update={
+        "activation_policy": AgentActivationPolicy(**{
+            "mode": "explicit_only",
+            "delegation_description": "只在用户点名时启用",
+            "trigger_phrases": ("润色",),
+        }),
+    }))
+    runtime = AgentRequestRuntime(published)
+
+    assert runtime.select(None, "帮我润色一下") == (None, "sophie_default")
+    assert runtime.select(None, "请让写作 Agent 帮我润色") == ("writing-agent", "user_instruction")
 
 
 def test_unknown_or_unpublished_agent_is_rejected(runtime, registry_snapshot):

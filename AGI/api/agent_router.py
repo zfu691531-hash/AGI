@@ -43,12 +43,14 @@ def _get_draft(service: AgentService, agent_id: str) -> AgentDraft:
 def _validate_component_references(service: AgentService, draft: AgentDraft) -> None:
     if service.component_version_conflict(draft):
         raise HTTPException(422, "component_version_conflict")
-    requested = draft.prompt_version_ids + draft.skill_version_ids
+    requested = draft.prompt_version_ids + draft.skill_version_ids + draft.tool_version_ids + draft.mcp_tool_version_ids
     found = service.store.component_version_types(requested)
     invalid = (
         any(version_id not in found for version_id in requested)
         or any(found.get(version_id) != "prompt" for version_id in draft.prompt_version_ids)
         or any(found.get(version_id) != "skill" for version_id in draft.skill_version_ids)
+        or any(found.get(version_id) != "tool" for version_id in draft.tool_version_ids)
+        or any(found.get(version_id) != "mcp" for version_id in draft.mcp_tool_version_ids)
     )
     if invalid:
         raise HTTPException(422, "Invalid component version reference")

@@ -25,6 +25,23 @@ def test_agent_draft_requires_a_name_and_test_case():
         AgentDraft(**{**valid_draft().model_dump(), "test_cases": ()})
 
 
+def test_agent_activation_policy_normalizes_trigger_phrases():
+    draft = AgentDraft(**{
+        **valid_draft().model_dump(),
+        "activation_policy": {
+            "mode": "sophie_or_explicit",
+            "delegation_description": "处理写作任务",
+            "trigger_phrases": (" 润色 ", "周报", "润色"),
+        },
+        "tool_version_ids": ("tool-v1",),
+        "mcp_tool_version_ids": ("mcp-v1",),
+    })
+
+    assert draft.activation_policy.trigger_phrases == ("润色", "周报")
+    assert draft.tool_version_ids == ("tool-v1",)
+    assert draft.mcp_tool_version_ids == ("mcp-v1",)
+
+
 def test_agent_version_is_frozen():
     version = AgentVersion(
         **valid_draft().model_dump(), version_id="agent-version-1", version_number=1,

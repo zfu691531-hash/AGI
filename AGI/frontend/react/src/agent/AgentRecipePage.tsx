@@ -1,13 +1,49 @@
-import { useEffect, useRef, useState } from 'react';
-import { getAgent, publishAgent, saveAgentDraft, testAgentDraft } from './agentApi';
-import type { AgentDraft } from './agentTypes';
-import { listRegistryComponents, listRegistryVersions } from './registryApi';
-import type { RegistryVersion } from './registryTypes';
+import { DragEvent, useEffect, useRef, useState } from 'react';
+import { Bot, GripVertical, Plus, ShieldCheck, Sparkles, X } from 'lucide-react';
+
 import { bindAgentKnowledge, listAgentKnowledgeBindings, listKnowledgeBases, unbindAgentKnowledge } from '../knowledge/knowledgeApi';
 import type { KnowledgeBase } from '../knowledge/knowledgeTypes';
+import { getAgent, publishAgent, saveAgentDraft, testAgentDraft } from './agentApi';
+import type { AgentActivationMode, AgentActivationPolicy, AgentDraft } from './agentTypes';
+import { listRegistryComponents, listRegistryVersions } from './registryApi';
+import type { RegistryVersion } from './registryTypes';
+
+type CapabilityType = 'prompt' | 'skill' | 'tool' | 'mcp';
+type CapabilityKey = 'prompt_version_ids' | 'skill_version_ids' | 'tool_version_ids' | 'mcp_tool_version_ids';
+type ComposerDraft = AgentDraft & {
+  activation_policy: AgentActivationPolicy;
+  tool_version_ids: string[];
+  mcp_tool_version_ids: string[];
+};
+
+const capabilityMeta: Record<CapabilityType, { label: string; key: CapabilityKey; description: string }> = {
+  prompt: { label: 'Prompt', key: 'prompt_version_ids', description: '角色、任务与输出要求' },
+  skill: { label: 'Skill', key: 'skill_version_ids', description: '可复用的工作方法' },
+  tool: { label: 'Tool', key: 'tool_version_ids', description: 'Sophie 批准的明确动作' },
+  mcp: { label: 'MCP', key: 'mcp_tool_version_ids', description: '外部服务与数据连接' },
+};
+
+const activationOptions: Array<{ value: AgentActivationMode; title: string; description: string }> = [
+  { value: 'sophie_or_explicit', title: 'Sophie 判断或用户指令', description: 'Sophie 可按触发条件委派，用户也可点名使用。' },
+  { value: 'sophie_decides', title: '由 Sophie 判断', description: '匹配职责时由 Sophie 自动委派；用户仍可在对话框手动切换。' },
+  { value: 'explicit_only', title: '仅用户明确指令', description: '不自动启用，只有用户点名或手动选择时运行。' },
+];
+
+function normalizeDraft(value: AgentDraft): ComposerDraft {
+  return {
+    ...value,
+    activation_policy: value.activation_policy ?? {
+      mode: 'sophie_or_explicit',
+      delegation_description: '在任务与此 Agent 的职责明显匹配时启用。',
+      trigger_phrases: [],
+    },
+    tool_version_ids: value.tool_version_ids ?? [],
+    mcp_tool_version_ids: value.mcp_tool_version_ids ?? [],
+  };
+}
 
 export function AgentRecipePage({ agentId, onNavigate }: { agentId: string; onNavigate: (path: string) => void }) {
-  const [draft, setDraft] = useState<AgentDraft | null>(null);
+  const [draft, setDraft] = useState<ComposerDraft | null>(null);
   const [capabilities, setCapabilities] = useState<RegistryVersion[]>([]);
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([]);
   const [boundKnowledgeIds, setBoundKnowledgeIds] = useState<string[]>([]);
@@ -25,54 +61,131 @@ export function AgentRecipePage({ agentId, onNavigate }: { agentId: string; onNa
     revisionRef.current = 0;
     busyRef.current = null;
     setDraft(null); setCapabilities([]); setTested(false); setStatus(''); setBusy(null);
-    getAgent(agentId).then(value => { if (loadRef.current === request && agentRef.current === agentId) setDraft(value); }).catch(error => { if (loadRef.current === request && agentRef.current === agentId) setStatus(`加载失败：${error.message}`); });
+    getAgent(agentId)
+      .then(value => { if (loadRef.current === request && agentRef.current === agentId) setDraft(normalizeDraft(value)); })
+      .catch(error => { if (loadRef.current === request && agentRef.current === agentId) setStatus(`加载失败：${error.message}`); });
     listRegistryComponents().then(items => Promise.all(
-      items.filter(item => item.component_type === 'prompt' || item.component_type === 'skill')
+      items.filter(item => ['prompt', 'skill', 'tool', 'mcp'].includes(item.component_type))
         .map(item => listRegistryVersions(item.component_id)),
-    )).then(groups => { if (loadRef.current === request && agentRef.current === agentId) setCapabilities(groups.flat()); }).catch(error => { if (loadRef.current === request && agentRef.current === agentId) setStatus(`能力加载失败：${error.message}`); });
+    )).then(groups => {
+      if (loadRef.current === request && agentRef.current === agentId) setCapabilities(groups.flat());
+    }).catch(error => {
+      if (loadRef.current === request && agentRef.current === agentId) setStatus(`能力加载失败：${error.message}`);
+    });
     Promise.all([listKnowledgeBases(), listAgentKnowledgeBindings(agentId)]).then(([bases, bindings]) => {
-      if (loadRef.current === request && agentRef.current === agentId) { setKnowledgeBases(bases); setBoundKnowledgeIds(bindings.map(item => item.knowledge_base_id)); }
-    }).catch(error => { if (loadRef.current === request && agentRef.current === agentId) setStatus(`知识库加载失败：${error.message}`); });
+      if (loadRef.current === request && agentRef.current === agentId) {
+        setKnowledgeBases(bases);
+        setBoundKnowledgeIds(bindings.map(item => item.knowledge_base_id));
+      }
+    }).catch(error => {
+      if (loadRef.current === request && agentRef.current === agentId) setStatus(`知识库加载失败：${error.message}`);
+    });
     return () => { if (loadRef.current === request) loadRef.current += 1; };
   }, [agentId]);
 
-  if (!draft || draft.agent_id !== agentId) return <main className="agent-page"><article className="agent-main agent-detail"><h1>Agent 编辑器</h1><p role="status">{status || '正在加载…'}</p></article></main>;
-  const update = (next: AgentDraft) => { revisionRef.current += 1; setDraft(next); setTested(false); setStatus('草稿已修改，请重新测试'); };
+  if (!draft || draft.agent_id !== agentId) {
+    return <main className="agent-page"><article className="agent-main agent-detail"><h1>Agent 编辑器</h1><p role="status">{status || '正在加载…'}</p></article></main>;
+  }
+
+  const update = (next: ComposerDraft) => {
+    revisionRef.current += 1;
+    setDraft(next);
+    setTested(false);
+    setStatus('草稿已修改，请重新测试');
+  };
   const beginAction = (action: 'save' | 'test' | 'publish') => {
     if (busyRef.current) return null;
     const token = Symbol(action); busyRef.current = token; setBusy(action); return token;
   };
-  const finishAction = (token: symbol) => { if (busyRef.current === token) { busyRef.current = null; setBusy(null); } };
+  const finishAction = (token: symbol) => {
+    if (busyRef.current === token) { busyRef.current = null; setBusy(null); }
+  };
+  const capabilityType = (version: RegistryVersion) => version.component_type as CapabilityType;
+  const selectedIds = (type: CapabilityType) => draft[capabilityMeta[type].key] ?? [];
   const selectCapability = (version: RegistryVersion) => {
-    const key = version.component_type === 'prompt' ? 'prompt_version_ids' : 'skill_version_ids';
-    const selected = draft[key];
+    const type = capabilityType(version);
+    if (!(type in capabilityMeta)) return;
+    const key = capabilityMeta[type].key;
+    const selected = draft[key] ?? [];
     const sameComponentVersions = new Set(capabilities.filter(item => item.component_id === version.component_id).map(item => item.version_id));
     update({ ...draft, [key]: [...selected.filter(id => !sameComponentVersions.has(id)), version.version_id] });
   };
+  const removeCapability = (type: CapabilityType, versionId: string) => {
+    const key = capabilityMeta[type].key;
+    update({ ...draft, [key]: (draft[key] ?? []).filter(id => id !== versionId) });
+  };
+  const handleDrop = (event: DragEvent<HTMLDivElement>, type: CapabilityType) => {
+    event.preventDefault();
+    const version = capabilities.find(item => item.version_id === event.dataTransfer.getData('application/x-sophie-component'));
+    if (version && capabilityType(version) === type) selectCapability(version);
+  };
 
-  return <main className="agent-page"><article className="agent-main agent-detail">
+  return <main className="agent-page agent-composer-page"><article className="agent-main agent-detail">
     <a href="/agent" onClick={event => { event.preventDefault(); onNavigate('/agent'); }}>返回 Agent 中心</a>
-    <p className="agent-eyebrow">Agent 配方</p><h1>{draft.name}</h1>
-    <section><h2>概览</h2>
+    <div className="agent-composer-heading">
+      <div><p className="agent-eyebrow">Sophie 子 Agent</p><h1>{draft.name}</h1><p>把组件拖入画布组装能力。Sophie 始终是主 Agent，负责委派、权限与结果接管。</p></div>
+      <span><ShieldCheck size={16} /> 由 Sophie 接管</span>
+    </div>
+
+    <section className="agent-composer-section"><h2>1. 身份与职责</h2><div className="agent-form-grid">
       <label>Agent 名称<input disabled={busy !== null} aria-label="Agent 名称" value={draft.name} onChange={event => update({ ...draft, name: event.target.value })} /></label>
-      <label>描述<textarea disabled={busy !== null} aria-label="描述" value={draft.description} onChange={event => update({ ...draft, description: event.target.value })} /></label>
       <label>头像<input disabled={busy !== null} aria-label="头像" value={draft.avatar} onChange={event => update({ ...draft, avatar: event.target.value })} /></label>
-    </section>
-    <section><h2>人格</h2>
-      <label>人格指令<textarea disabled={busy !== null} aria-label="人格指令" value={draft.personality.instructions} onChange={event => update({ ...draft, personality: { ...draft.personality, instructions: event.target.value } })} /></label>
+      <label className="wide">描述<textarea disabled={busy !== null} aria-label="描述" value={draft.description} onChange={event => update({ ...draft, description: event.target.value })} /></label>
+      <label className="wide">人格指令<textarea disabled={busy !== null} aria-label="人格指令" value={draft.personality.instructions} onChange={event => update({ ...draft, personality: { ...draft.personality, instructions: event.target.value } })} /></label>
       <label>语气<input disabled={busy !== null} aria-label="语气" value={draft.personality.tone} onChange={event => update({ ...draft, personality: { ...draft.personality, tone: event.target.value } })} /></label>
       <label>回答密度<select disabled={busy !== null} aria-label="回答密度" value={draft.personality.answer_density} onChange={event => update({ ...draft, personality: { ...draft.personality, answer_density: event.target.value as AgentDraft['personality']['answer_density'] } })}><option value="brief">简洁</option><option value="balanced">平衡</option><option value="detailed">详细</option></select></label>
+    </div></section>
+
+    <section className="agent-composer-section"><div className="agent-section-title"><div><h2>2. 组件画布</h2><p>从左侧组件库拖到对应插槽；同一组件的新版本会替换旧版本。</p></div><span>{Object.values(capabilityMeta).reduce((count, item) => count + (draft[item.key]?.length ?? 0), 0)} 个组件</span></div>
+      <div className="agent-builder">
+        <aside className="agent-component-palette" aria-label="可用组件">
+          <strong>组件库</strong><p>拖拽或点击 + 添加</p>
+          {capabilities.length === 0 && <span className="agent-empty-copy">暂无已发布组件</span>}
+          {capabilities.map(version => {
+            const type = capabilityType(version);
+            if (!(type in capabilityMeta)) return null;
+            const selected = selectedIds(type).includes(version.version_id);
+            return <label className="agent-palette-card" draggable={!selected && busy === null} onDragStart={event => { event.dataTransfer.setData('application/x-sophie-component', version.version_id); event.dataTransfer.effectAllowed = 'copy'; }} key={version.version_id} data-selected={selected}>
+              <GripVertical size={15} /><span><strong>{version.name}</strong><small>{capabilityMeta[type].label} · v{version.version_number}</small><span className="sr-only">{version.name} · 版本 {version.version_number}</span></span>
+              <input disabled={busy !== null} type="radio" name={`component-${version.component_id}`} checked={selected} onChange={() => selectCapability(version)} aria-label={`${version.name} · 版本 ${version.version_number}`} />
+              <Plus size={15} aria-hidden="true" />
+            </label>;
+          })}
+        </aside>
+        <div className="agent-canvas" aria-label="Agent 组装画布">
+          <div className="agent-supervisor-node"><span><Sparkles size={18} /></span><div><strong>Sophie</strong><small>主 Agent · 统一调度与安全接管</small></div></div>
+          <div className="agent-connector" aria-hidden="true" />
+          <div className="agent-child-node"><span><Bot size={18} /></span><div><strong>{draft.name}</strong><small>子 Agent · 执行获委派的任务</small></div></div>
+          <div className="agent-canvas-lanes">
+            {(Object.keys(capabilityMeta) as CapabilityType[]).map(type => {
+              const meta = capabilityMeta[type];
+              const selected = capabilities.filter(item => capabilityType(item) === type && selectedIds(type).includes(item.version_id));
+              return <div className="agent-drop-zone" key={type} data-capability-type={type} onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }} onDrop={event => handleDrop(event, type)}>
+                <header><strong>{meta.label}</strong><span>{selected.length}</span></header><p>{meta.description}</p>
+                {selected.length === 0 ? <div className="agent-drop-empty"><Plus size={15} />拖到这里</div> : selected.map(version => <div className="agent-selected-component" key={version.version_id}><span><strong>{version.name}</strong><small>固定版本 v{version.version_number}</small></span><button type="button" disabled={busy !== null} onClick={() => removeCapability(type, version.version_id)} aria-label={`移除 ${version.name}`}><X size={14} /></button></div>)}
+              </div>;
+            })}
+          </div>
+        </div>
+      </div>
     </section>
-    <section><h2>能力</h2><p>只可选择已经发布的 Prompt 与 Skill 版本。</p><div className="agent-capability-picker">
-      {capabilities.map(version => { const ids = version.component_type === 'prompt' ? draft.prompt_version_ids : draft.skill_version_ids; return <label className="agent-card" key={version.version_id}><input disabled={busy !== null} type="radio" name={`component-${version.component_id}`} checked={ids.includes(version.version_id)} onChange={() => selectCapability(version)} /><strong>{version.name} · 版本 {version.version_number}</strong><span>{version.component_type === 'prompt' ? 'Prompt' : 'Skill'}</span></label>; })}
+
+    <section className="agent-composer-section"><h2>3. Sophie 何时启用它</h2><p>启用策略只决定是否委派；子 Agent 不会绕过 Sophie 的权限、工具审批与运行记录。</p>
+      <div className="agent-activation-options">{activationOptions.map(option => <label key={option.value} data-selected={draft.activation_policy.mode === option.value}><input type="radio" name="activation-mode" checked={draft.activation_policy.mode === option.value} onChange={() => update({ ...draft, activation_policy: { ...draft.activation_policy, mode: option.value } })} /><span><strong>{option.title}</strong><small>{option.description}</small></span></label>)}</div>
+      <div className="agent-form-grid">
+        <label className="wide">委派职责说明<textarea aria-label="委派职责说明" value={draft.activation_policy.delegation_description} onChange={event => update({ ...draft, activation_policy: { ...draft.activation_policy, delegation_description: event.target.value } })} /></label>
+        <label className="wide">自动触发词<input aria-label="自动触发词" value={draft.activation_policy.trigger_phrases.join('，')} onChange={event => update({ ...draft, activation_policy: { ...draft.activation_policy, trigger_phrases: event.target.value.split(/[，,\n]/).map(item => item.trim()).filter(Boolean) } })} placeholder="例如：周报，润色，写作" /><small>仅在允许 Sophie 自动判断的模式下生效；用逗号分隔。</small></label>
+      </div>
+    </section>
+
+    <section className="agent-composer-section"><h2>4. 知识库</h2><p>知识库独立保存；绑定后只在这个子 Agent 获得委派时参与检索。</p><div className="agent-capability-picker">
+      {knowledgeBases.length === 0 ? <p>还没有知识库。<button type="button" className="quiet-button" onClick={() => onNavigate('/knowledge')}>前往创建</button></p> : knowledgeBases.map(item => <label className="agent-card" key={item.knowledge_base_id}><input type="checkbox" checked={boundKnowledgeIds.includes(item.knowledge_base_id)} onChange={async event => { const enabled = event.target.checked; try { if (enabled) await bindAgentKnowledge(agentId, item.knowledge_base_id); else await unbindAgentKnowledge(agentId, item.knowledge_base_id); setBoundKnowledgeIds(current => enabled ? [...new Set([...current, item.knowledge_base_id])] : current.filter(id => id !== item.knowledge_base_id)); setStatus(enabled ? '知识库已绑定' : '已解除知识库绑定'); } catch (error) { setStatus(`知识库绑定失败：${(error as Error).message}`); } }} /><strong>{item.name}</strong><span>{item.ready_count} 份可用文档</span></label>)}
     </div></section>
-    <section><h2>知识库</h2><p>知识库独立于 Agent 配方和个人记忆；绑定变更影响后续请求，并在运行记录中固定实际索引版本。</p><div className="agent-capability-picker">
-      {knowledgeBases.length === 0 ? <p>还没有知识库。<button type="button" className="quiet-button" onClick={() => onNavigate('/knowledge')}>前往创建</button></p> : knowledgeBases.map(item => <label className="agent-card" key={item.knowledge_base_id}><input type="checkbox" checked={boundKnowledgeIds.includes(item.knowledge_base_id)} onChange={async (event) => { const enabled = event.target.checked; try { if (enabled) await bindAgentKnowledge(agentId, item.knowledge_base_id); else await unbindAgentKnowledge(agentId, item.knowledge_base_id); setBoundKnowledgeIds(current => enabled ? [...new Set([...current, item.knowledge_base_id])] : current.filter(id => id !== item.knowledge_base_id)); setStatus(enabled ? '知识库已绑定' : '已解除知识库绑定'); } catch (error) { setStatus(`知识库绑定失败：${(error as Error).message}`); } }} /><strong>{item.name}</strong><span>{item.ready_count} 份可用文档</span><button type="button" className="quiet-button" onClick={(event) => { event.preventDefault(); onNavigate(`/knowledge/${item.knowledge_base_id}`); }}>管理知识库</button></label>)}
-    </div></section>
-    <section><h2>测试与发布</h2><label>测试用例<textarea disabled={busy !== null} aria-label="测试用例" value={draft.test_cases.join('\n')} onChange={event => update({ ...draft, test_cases: event.target.value.split('\n').filter(Boolean) })} /></label>
-      <div className="registry-actions"><button type="button" disabled={busy !== null} onClick={async () => { const token = beginAction('save'); if (!token) return; const revision = revisionRef.current; const currentAgent = agentId; try { const saved = await saveAgentDraft(draft); if (agentRef.current !== currentAgent || revisionRef.current !== revision) return; setDraft(saved); setTested(false); setStatus('草稿已保存'); } catch (error) { if (agentRef.current === currentAgent && revisionRef.current === revision) setStatus(`保存失败：${(error as Error).message}`); } finally { finishAction(token); } }}>保存草稿</button>
-        <button type="button" disabled={busy !== null} onClick={async () => { const token = beginAction('test'); if (!token) return; const revision = revisionRef.current; const currentAgent = agentId; try { const saved = await saveAgentDraft(draft); if (agentRef.current !== currentAgent || revisionRef.current !== revision) return; setDraft(saved); const result = await testAgentDraft(currentAgent); if (agentRef.current !== currentAgent || revisionRef.current !== revision) return; setTested(result.ok); setStatus(result.ok ? '测试通过' : `测试未通过：${result.errors[0]?.message ?? ''}`); } catch (error) { if (agentRef.current === currentAgent && revisionRef.current === revision) { setTested(false); setStatus(`测试未通过：${(error as Error).message}`); } } finally { finishAction(token); } }}>运行测试</button>
-        <button type="button" disabled={busy !== null || !tested} onClick={async () => { const token = beginAction('publish'); if (!token) return; const revision = revisionRef.current; const currentAgent = agentId; try { const result = await publishAgent(currentAgent); if (agentRef.current !== currentAgent || revisionRef.current !== revision) return; setStatus(result.applied ? 'Agent 已发布' : `发布失败：${result.error ?? ''}`); setTested(false); } catch (error) { if (agentRef.current === currentAgent && revisionRef.current === revision) setStatus(`发布失败：${(error as Error).message}`); } finally { finishAction(token); } }}>发布 Agent</button>
+
+    <section className="agent-composer-section"><h2>5. 测试与发布</h2><label>测试用例<textarea disabled={busy !== null} aria-label="测试用例" value={draft.test_cases.join('\n')} onChange={event => update({ ...draft, test_cases: event.target.value.split('\n').filter(Boolean) })} /></label>
+      <div className="registry-actions"><button type="button" disabled={busy !== null} onClick={async () => { const token = beginAction('save'); if (!token) return; const revision = revisionRef.current; try { const saved = await saveAgentDraft(draft); if (agentRef.current !== agentId || revisionRef.current !== revision) return; setDraft(normalizeDraft(saved)); setTested(false); setStatus('草稿已保存'); } catch (error) { if (revisionRef.current === revision) setStatus(`保存失败：${(error as Error).message}`); } finally { finishAction(token); } }}>保存草稿</button>
+        <button type="button" disabled={busy !== null} onClick={async () => { const token = beginAction('test'); if (!token) return; const revision = revisionRef.current; try { const saved = await saveAgentDraft(draft); if (agentRef.current !== agentId || revisionRef.current !== revision) return; setDraft(normalizeDraft(saved)); const result = await testAgentDraft(agentId); if (agentRef.current !== agentId || revisionRef.current !== revision) return; setTested(result.ok); setStatus(result.ok ? '测试通过' : `测试未通过：${result.errors[0]?.message ?? ''}`); } catch (error) { if (revisionRef.current === revision) { setTested(false); setStatus(`测试未通过：${(error as Error).message}`); } } finally { finishAction(token); } }}>运行测试</button>
+        <button type="button" disabled={busy !== null || !tested} onClick={async () => { const token = beginAction('publish'); if (!token) return; const revision = revisionRef.current; try { const result = await publishAgent(agentId); if (agentRef.current !== agentId || revisionRef.current !== revision) return; setStatus(result.applied ? 'Agent 已发布并交由 Sophie 调度' : `发布失败：${result.error ?? ''}`); setTested(false); } catch (error) { if (revisionRef.current === revision) setStatus(`发布失败：${(error as Error).message}`); } finally { finishAction(token); } }}>发布 Agent</button>
         <button type="button" disabled={busy !== null} onClick={() => onNavigate(`/agent/agents/${agentId}/history`)}>历史版本</button></div>
       <p className={`agent-test-result${tested ? ' is-passing' : ''}`} role="status">{status}</p>
     </section>

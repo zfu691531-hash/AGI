@@ -505,7 +505,9 @@ class AGIChatService:
         self, req: ChatRequest,
     ) -> tuple[RegistrySnapshot, ResolvedAgent, dict]:
         snapshot = registry_runtime.pin_request()
-        resolved_agent = self.agent_request_runtime.resolve(req.agent_id, snapshot)
+        selected_agent_id, delegation_source = self.agent_request_runtime.select(req.agent_id, req.message)
+        req.agent_id = selected_agent_id
+        resolved_agent = self.agent_request_runtime.resolve(selected_agent_id, snapshot, delegation_source)
         snapshot = resolved_agent.registry_snapshot or snapshot
         return snapshot, resolved_agent, self._registry_trace(snapshot)
 

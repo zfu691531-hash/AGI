@@ -16,7 +16,14 @@ const defaultSophie: AgentSummary = {
   avatar: 'sparkles',
   status: 'published',
   current_version_id: null,
+  activation_mode: 'sophie_decides',
 };
+
+const activationLabels = {
+  sophie_decides: 'Sophie 自动调度',
+  explicit_only: '仅明确指令',
+  sophie_or_explicit: '自动或明确指令',
+} as const;
 
 export function AgentRecipeList({ onNavigate }: { onNavigate: (pathname: string) => void }) {
   const [agents, setAgents] = useState<AgentSummary[]>([defaultSophie]);
@@ -70,7 +77,7 @@ export function AgentRecipeList({ onNavigate }: { onNavigate: (pathname: string)
               <span className="agent-status">{statusLabels[agent.status]}</span>
             </div>
             <p style={{ color: 'var(--muted)', lineHeight: 1.65 }}>{agent.description || '尚未添加说明'}</p>
-            <p style={{ color: 'var(--muted)', fontSize: '12px' }}>{agent.agent_id === defaultSophie.agent_id ? '系统默认' : '用户创建'}</p>
+            <p style={{ color: 'var(--muted)', fontSize: '12px' }}>{agent.agent_id === defaultSophie.agent_id ? '主 Agent · 统一接管' : `Sophie 子 Agent · ${activationLabels[agent.activation_mode ?? 'sophie_or_explicit']}`}</p>
             <a
               href={agent.agent_id === defaultSophie.agent_id ? '/' : `/agent/agents/${encodeURIComponent(agent.agent_id)}`}
               aria-label={agent.agent_id === defaultSophie.agent_id ? '开始对话' : `查看 ${agent.name}`}

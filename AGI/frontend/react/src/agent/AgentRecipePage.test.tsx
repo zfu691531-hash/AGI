@@ -61,6 +61,31 @@ it('replaces the selected version when choosing a newer version of the same comp
   })));
 });
 
+it('assembles Tool components by drag and drop and saves the Sophie activation policy', async () => {
+  vi.mocked(registryApi.listRegistryComponents).mockResolvedValueOnce([
+    { component_id: 'weather-tool', component_type: 'tool', origin: 'system', name: '天气工具', config: {} },
+  ]);
+  vi.mocked(registryApi.listRegistryVersions).mockResolvedValueOnce([
+    { component_id: 'weather-tool', component_type: 'tool', origin: 'system', name: '天气工具', config: {}, version_id: 'tool-v1', version_number: 1 },
+  ]);
+  const { container } = render(<AgentRecipePage agentId="writing-agent" onNavigate={vi.fn()} />);
+  const tool = await screen.findByRole('radio', { name: '天气工具 · 版本 1' });
+  const transfer = {
+    value: '', effectAllowed: '', dropEffect: '',
+    setData(_type: string, value: string) { this.value = value; },
+    getData() { return this.value; },
+  };
+  fireEvent.dragStart(tool.closest('label')!, { dataTransfer: transfer });
+  fireEvent.drop(container.querySelector('[data-capability-type="tool"]')!, { dataTransfer: transfer });
+  fireEvent.click(screen.getByRole('radio', { name: /仅用户明确指令/ }));
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }));
+
+  await waitFor(() => expect(agentApi.saveAgentDraft).toHaveBeenCalledWith(expect.objectContaining({
+    tool_version_ids: ['tool-v1'],
+    activation_policy: expect.objectContaining({ mode: 'explicit_only' }),
+  })));
+});
+
 it('does not publish until the current draft has a passing test', async () => {
   const user = userEvent.setup();
   render(<AgentRecipePage agentId="writing-agent" onNavigate={vi.fn()} />);

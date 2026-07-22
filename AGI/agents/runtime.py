@@ -20,5 +20,9 @@ class AgentRuntime:
         with self._lock:
             return self._versions[agent_id].model_copy(deep=True)
 
+    def published(self) -> tuple[AgentVersion, ...]:
+        with self._lock:
+            return tuple(version.model_copy(deep=True) for version in self._versions.values())
+
 
 agent_runtime = AgentRuntime()

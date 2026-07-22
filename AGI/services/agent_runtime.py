@@ -15,6 +15,8 @@ class ResolvedAgent:
     agent_version: AgentVersion | None
     prompt_component_ids: tuple[str, ...]
     skill_component_ids: tuple[str, ...]
+    tool_component_ids: tuple[str, ...]
+    mcp_component_ids: tuple[str, ...]
     trace: dict[str, object]
     registry_snapshot: RegistrySnapshot | None = None
 
@@ -24,15 +26,42 @@ class AgentRequestRuntime:
         self.agent_runtime = agent_runtime
         self.registry_store = registry_store
 
-    def resolve(self, agent_id: str | None, snapshot: RegistrySnapshot) -> ResolvedAgent:
+    def select(self, requested_agent_id: str | None, message: str) -> tuple[str | None, str]:
+        if requested_agent_id:
+            return requested_agent_id, "user_selected"
+
+        normalized = " ".join(message.casefold().split())
+        explicit_candidates: list[tuple[int, str]] = []
+        automatic_candidates: list[tuple[int, str]] = []
+        explicit_markers = ("使用", "请让", "让", "交给", "切换到", "use", "ask", "@")
+        for version in self.agent_runtime.published():
+            policy = version.activation_policy
+            name = version.name.casefold().strip()
+            explicitly_named = bool(name and name in normalized and any(marker in normalized for marker in explicit_markers))
+            if explicitly_named and policy.mode in ("explicit_only", "sophie_or_explicit"):
+                explicit_candidates.append((len(name), version.agent_id))
+
+            if policy.mode not in ("sophie_decides", "sophie_or_explicit"):
+                continue
+            matched = [phrase for phrase in policy.trigger_phrases if phrase.casefold() in normalized]
+            if matched:
+                automatic_candidates.append((max(len(phrase) for phrase in matched), version.agent_id))
+
+        if explicit_candidates:
+            return max(explicit_candidates)[1], "user_instruction"
+        if automatic_candidates:
+            return max(automatic_candidates)[1], "sophie_delegated"
+        return None, "sophie_default"
+
+    def resolve(self, agent_id: str | None, snapshot: RegistrySnapshot, delegation_source: str | None = None) -> ResolvedAgent:
         if agent_id is None:
-            return ResolvedAgent(None, (), (), {}, snapshot)
+            return ResolvedAgent(None, (), (), (), (), {}, snapshot)
         try:
             version = self.agent_runtime.pin(agent_id)
         except KeyError as exc:
             raise ValueError("agent_not_published") from exc
 
-        requested = version.prompt_version_ids + version.skill_version_ids
+        requested = version.prompt_version_ids + version.skill_version_ids + version.tool_version_ids + version.mcp_tool_version_ids
         if self.registry_store is not None:
             historical = self.registry_store.versions_by_id(requested)
             if any(version_id not in historical for version_id in requested):
@@ -50,14 +79,17 @@ class AgentRequestRuntime:
 
         prompts = tuple(version_to_component[item] for item in version.prompt_version_ids)
         skills = tuple(version_to_component[item] for item in version.skill_version_ids)
+        tools = tuple(version_to_component[item] for item in version.tool_version_ids)
+        mcp_tools = tuple(version_to_component[item] for item in version.mcp_tool_version_ids)
         trace = {
             "agent_id": version.agent_id,
             "agent_name": version.name,
             "agent_version_id": version.version_id,
             "agent_version_number": version.version_number,
             "component_versions": version.component_versions,
+            "delegation_source": delegation_source or "user_selected",
         }
-        return ResolvedAgent(version, prompts, skills, trace, local_snapshot)
+        return ResolvedAgent(version, prompts, skills, tools, mcp_tools, trace, local_snapshot)
 
     @staticmethod
     def apply_to_messages(
@@ -68,6 +100,8 @@ class AgentRequestRuntime:
         version = resolved.agent_version
         personality = version.personality
         instruction = (
+            "你是由主 Agent Sophie 统一调度的子 Agent。只处理本轮获委派的职责，"
+            "结果、工具调用与权限仍由 Sophie 的运行时统一接管。\n"
             f"Agent: {version.name}\n{personality.instructions}\n"
             f"Tone: {personality.tone}; answer density: {personality.answer_density}"
         )

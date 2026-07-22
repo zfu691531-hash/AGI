@@ -1,4 +1,4 @@
-export type RegistryComponentType = 'prompt' | 'model' | 'provider' | 'router' | 'tool' | 'skill' | 'trace' | 'storage';
+export type RegistryComponentType = 'prompt' | 'model' | 'provider' | 'router' | 'tool' | 'skill' | 'mcp' | 'trace' | 'storage';
 export interface RegistryComponent { component_id: string; component_type: RegistryComponentType; origin: 'system' | 'user'; name: string; config: Record<string, unknown>; }
 export interface RegistryVersion extends RegistryComponent { version_id: string; version_number: number; }
 export interface RegistrySnapshot { snapshot_id: string; components: RegistryComponent[]; }

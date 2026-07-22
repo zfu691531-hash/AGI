@@ -227,7 +227,7 @@ class AgentService:
         draft = self.store.get_draft(agent_id)
         if draft is None:
             return AgentTestResult(ok=False, errors=({"code": "draft_not_found", "message": "草稿不存在。"},))
-        requested = draft.prompt_version_ids + draft.skill_version_ids
+        requested = draft.prompt_version_ids + draft.skill_version_ids + draft.tool_version_ids + draft.mcp_tool_version_ids
         found = self.store.component_version_types(requested)
         errors = []
         if self.component_version_conflict(draft):
@@ -243,6 +243,14 @@ class AgentService:
         errors.extend(
             {"code": "component_version_type_mismatch", "message": f"组件版本类型错误：{version_id} 应为 skill"}
             for version_id in draft.skill_version_ids if found.get(version_id) not in (None, "skill")
+        )
+        errors.extend(
+            {"code": "component_version_type_mismatch", "message": f"组件版本类型错误：{version_id} 应为 tool"}
+            for version_id in draft.tool_version_ids if found.get(version_id) not in (None, "tool")
+        )
+        errors.extend(
+            {"code": "component_version_type_mismatch", "message": f"组件版本类型错误：{version_id} 应为 mcp"}
+            for version_id in draft.mcp_tool_version_ids if found.get(version_id) not in (None, "mcp")
         )
         result = AgentTestResult(ok=not errors, errors=tuple(errors), checked_component_versions=tuple(found))
         self.store.save_test_result(agent_id, result, _fingerprint(draft))
@@ -261,7 +269,7 @@ class AgentService:
         tested = self.store.latest_test_result(agent_id)
         if not tested or not tested.get("result", {}).get("ok") or tested.get("fingerprint") != _fingerprint(draft):
             return AgentPublishResult(applied=False, error="agent_test_required")
-        component_ids = draft.prompt_version_ids + draft.skill_version_ids
+        component_ids = draft.prompt_version_ids + draft.skill_version_ids + draft.tool_version_ids + draft.mcp_tool_version_ids
         found = self.store.component_version_types(component_ids)
         if any(version_id not in found for version_id in component_ids):
             return AgentPublishResult(applied=False, error="component_version_missing")
@@ -301,6 +309,13 @@ class AgentService:
                 agent_id=draft.agent_id, name=draft.name, description=draft.description,
                 avatar=draft.avatar, status=draft.status,
                 current_version_id=current.version_id if current else (versions[-1].version_id if versions else None),
+                capability_counts={
+                    "prompt": len((current or draft).prompt_version_ids),
+                    "skill": len((current or draft).skill_version_ids),
+                    "tool": len((current or draft).tool_version_ids),
+                    "mcp": len((current or draft).mcp_tool_version_ids),
+                },
+                activation_mode=(current or draft).activation_policy.mode,
             ))
         return summaries
 
@@ -328,7 +343,7 @@ class AgentService:
             return _AGENT_LOCKS.setdefault(agent_id, RLock())
 
     def component_version_conflict(self, draft: AgentDraft) -> bool:
-        requested = draft.prompt_version_ids + draft.skill_version_ids
+        requested = draft.prompt_version_ids + draft.skill_version_ids + draft.tool_version_ids + draft.mcp_tool_version_ids
         details = self.store.component_version_details(requested)
         seen: dict[str, str] = {}
         for version_id in requested:
