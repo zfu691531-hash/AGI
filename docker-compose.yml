@@ -33,7 +33,9 @@ services:
     build: .
     command: ["uvicorn", "AGI.main:app", "--host", "0.0.0.0", "--port", "8020"]
     ports:
-      - "8020:8020"
+      # Sophie desktop uses a fixed local identity. Never expose that trust
+      # boundary to the LAN; server/multi-user deployments must add auth.
+      - "127.0.0.1:8020:8020"
     environment: *app-env
     depends_on:
       mysql:

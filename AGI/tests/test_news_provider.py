@@ -1,5 +1,6 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 
 from AGI.providers.news_provider import RSSNewsProvider
 
@@ -45,15 +46,12 @@ ONLY_STALE_FEED = """<?xml version="1.0" encoding="UTF-8"?>
 
 class FakeRSSNewsProvider(RSSNewsProvider):
     def __init__(self, feed_body: str):
-        super().__init__(
-            feed_urls=["https://example.com/feed.xml"],
-            timeout_seconds=1,
-            now=datetime(2026, 7, 7, tzinfo=timezone.utc),
-        )
+        super().__init__(feed_urls=["https://example.com/feed.xml"], timeout_seconds=1)
         self.feed_body = feed_body
 
     def _fetch(self, url: str) -> str:
-        return self.feed_body
+        fresh = format_datetime(datetime.now(timezone.utc) - timedelta(hours=1), usegmt=True)
+        return self.feed_body.replace("Mon, 06 Jul 2026 07:00:00 GMT", fresh)
 
 
 class RSSNewsProviderTest(unittest.TestCase):

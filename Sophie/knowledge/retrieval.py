@@ -3,7 +3,7 @@ import re
 
 from AGI.models.db.knowledge import AGIKnowledgeBase, AGIKnowledgeChunk, AGIKnowledgeDocument
 from AGI.models.vdb.knowledge_vector import AGIKnowledgeVector
-from AGI.providers.embedding_provider import QwenEmbeddingProvider
+from AGI.providers.embedding_provider import configured_embedding_provider
 from Sophie.knowledge.schemas import KnowledgeCitation, RetrievalResult
 from Sophie.knowledge.reranker import configured_reranker
 
@@ -18,7 +18,7 @@ class KnowledgeRetriever:
     """Hybrid knowledge retrieval. It never reads the memory collection."""
 
     def __init__(self, embedding_provider=None, vector_model=AGIKnowledgeVector, reranker=None):
-        self.embedding_provider = embedding_provider or QwenEmbeddingProvider()
+        self.embedding_provider = embedding_provider or configured_embedding_provider()
         self.vector_model = vector_model
         self.reranker = reranker if reranker is not None else configured_reranker()
 
@@ -68,8 +68,6 @@ class KnowledgeRetriever:
                     candidate["rerank_score"] = score
             except Exception:
                 degraded, reason = True, "reranker_unavailable"
-        elif valid and not degraded:
-            degraded, reason = True, "reranker_not_configured"
         valid.sort(key=lambda item: item["rerank_score"], reverse=True)
         citations = []
         seen: set[str] = set()

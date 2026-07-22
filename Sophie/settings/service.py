@@ -51,7 +51,7 @@ def _capabilities() -> dict[str, SophieSettingsCapability]:
         "answer_density": SophieSettingsCapability(status="planned", message="偏好已保存，回答组织能力尚未接入。"),
         "location_access": SophieSettingsCapability(status="active", message="天气请求会按此设置决定是否请求浏览器定位。"),
         "network_policy": SophieSettingsCapability(status="planned", message="偏好已保存，联网确认能力尚未接入。"),
-        "desktop_permission_mode": SophieSettingsCapability(status="planned", message="偏好已保存，写操作确认能力尚未接入。"),
+        "desktop_permission_mode": SophieSettingsCapability(status="active", message="已接入 Tool/MCP Runtime；更严格的组件策略和安全门始终优先。"),
         "notifications": SophieSettingsCapability(status="planned", message="偏好已保存，通知能力尚未接入。"),
         "data_retention": SophieSettingsCapability(status="planned", message="偏好已保存，数据清理能力尚未接入。"),
     }

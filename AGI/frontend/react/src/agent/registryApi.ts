@@ -8,7 +8,7 @@ async function registryRequest<T>(path: string, init?: RequestInit): Promise<T> 
 }
 export const getRegistryComponent = (id: string) => registryRequest<RegistryComponent>(`/agi/registry/components/${id}`);
 export const listRegistryComponents = () => registryRequest<RegistryComponent[]>('/agi/registry/components');
-export const createRegistryComponent = (componentType: 'prompt' | 'skill', name: string) => registryRequest<RegistryComponent>('/agi/registry/components', { method: 'POST', body: JSON.stringify({ component_type: componentType, name }) });
+export const createRegistryComponent = (componentType: 'prompt' | 'skill' | 'tool' | 'mcp', name: string) => registryRequest<RegistryComponent>('/agi/registry/components', { method: 'POST', body: JSON.stringify({ component_type: componentType, name }) });
 export const saveRegistryDraft = (item: RegistryComponent) => registryRequest<RegistryComponent>(`/agi/registry/components/${item.component_id}/draft`, { method: 'PUT', body: JSON.stringify(item) });
 export const testRegistryDraft = (id: string) => registryRequest<{ ok: boolean; mode?: string; errors?: Array<{ code: string; message: string }> }>(`/agi/registry/components/${id}/test`, { method: 'POST' });
 export const listRegistryTestRuns = (id: string) => registryRequest<RegistryTestRun[]>(`/agi/registry/components/${id}/test-runs`);

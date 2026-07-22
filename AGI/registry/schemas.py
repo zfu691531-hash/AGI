@@ -16,7 +16,7 @@ class RegistryComponentDraft(BaseModel):
 
 
 class RegistryComponentCreate(BaseModel):
-    component_type: Literal["prompt", "skill", "mcp"]
+    component_type: Literal["prompt", "skill", "tool", "mcp"]
     name: str = Field(min_length=1, max_length=200)
 
 

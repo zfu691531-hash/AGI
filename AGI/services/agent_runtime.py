@@ -78,7 +78,11 @@ class AgentRequestRuntime:
             raise ValueError("component_version_missing")
 
         prompts = tuple(version_to_component[item] for item in version.prompt_version_ids)
-        skills = tuple(version_to_component[item] for item in version.skill_version_ids)
+        component_lookup = {item.component_id: item for item in local_snapshot.components}
+        skills = tuple(
+            str(component_lookup[version_to_component[item]].config.get("implementation_ref") or version_to_component[item])
+            for item in version.skill_version_ids
+        )
         tools = tuple(version_to_component[item] for item in version.tool_version_ids)
         mcp_tools = tuple(version_to_component[item] for item in version.mcp_tool_version_ids)
         trace = {

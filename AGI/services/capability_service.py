@@ -2,6 +2,7 @@ import importlib.util
 import sys
 
 from AGI.config import agi_settings
+from AGI.services.voice_input_service import discover_asr_assets
 
 
 def _module_available(module_name: str) -> bool:
@@ -9,9 +10,8 @@ def _module_available(module_name: str) -> bool:
 
 
 def build_capabilities() -> dict:
-    voice_asr_configured = all(
-        [agi_settings.voice_asr_binary_path, agi_settings.voice_asr_model_path]
-    )
+    asr_binary, asr_model = discover_asr_assets()
+    voice_asr_configured = bool(asr_binary and asr_model)
     piper_configured = all(
         [agi_settings.voice_tts_binary_path, agi_settings.voice_tts_model_path]
     )
@@ -50,6 +50,9 @@ def build_capabilities() -> dict:
         "voice": {
             "enabled": voice_configured,
             "provider": voice_provider,
+            "input_enabled": voice_asr_configured,
+            "reply_enabled": sys.platform == "darwin" or piper_configured,
+            "max_recording_seconds": agi_settings.voice_input_max_seconds,
             "reason": ""
             if voice_configured
             else "语音运行时未配置，需要 whisper.cpp 二进制和模型路径。",

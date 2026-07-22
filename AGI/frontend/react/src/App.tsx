@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Sparkles } from 'lucide-react';
+import { ArrowUp, Sparkles, Square } from 'lucide-react';
 
-import { createSession, getSophieSettings, listMessages, listSessions, streamChat } from './api/client';
+import { cancelRuntimeRequest, createSession, getSophieSettings, listMessages, listSessions, resolveToolConfirmation, streamChat } from './api/client';
 import { listAgents } from './agent/agentApi';
 import type { AgentSummary } from './agent/agentTypes';
 import { AgentWorkspace } from './agent/AgentWorkspace';
@@ -11,12 +11,15 @@ import { applyStreamEvent } from './chat/runtime';
 import { ChatMessage } from './components/ChatMessage';
 import { AgentSelector } from './components/AgentSelector';
 import { SophieTopbar } from './components/SophieTopbar';
+import { RealtimeVoiceConversation } from './components/RealtimeVoiceConversation';
+import { VoiceInputControls } from './components/VoiceInputControls';
 import { TaskWorkbench } from './tasks/TaskWorkbench';
 import { RunRecordDetailPage } from './runs/RunRecordDetailPage';
 import { RunRecordsPage } from './runs/RunRecordsPage';
 import { SettingsWorkbench } from './settings/SettingsWorkbench';
+import { MemoryBrainPage } from './memory/MemoryBrainPage';
 import { navigateSophie, parseSophieRoute } from './navigation/sophieRoute';
-import type { ChatAnswer, Message, StreamChatRequest } from './types';
+import type { ChatAnswer, Message, StreamChatRequest, VoiceInputDraft } from './types';
 import { KnowledgeBaseListPage } from './knowledge/KnowledgeBaseListPage';
 import { KnowledgeBasePage } from './knowledge/KnowledgeBasePage';
 
@@ -48,8 +51,12 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
+  const [memoryMode, setMemoryMode] = useState<'auto' | 'quick' | 'deep'>('auto');
+  const [voiceDraft, setVoiceDraft] = useState<VoiceInputDraft | null>(null);
+  const [activeRequestId, setActiveRequestId] = useState('');
   const messagePane = useRef<HTMLDivElement>(null);
   const skipHistoryLoad = useRef<string | undefined>(undefined);
+  const activeRequestIdRef = useRef('');
 
   useEffect(() => {
     const updateRoute = () => setRoute(parseSophieRoute(window.location.pathname));
@@ -114,10 +121,12 @@ export default function App() {
       : message));
   };
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const text = input.trim();
-    if (!text || sending || sessionDiscoveryPending) return;
+  const sendMessage = async (rawText: string, options: { draft?: VoiceInputDraft | null } = {}) => {
+    const text = rawText.trim();
+    if (!text || sessionDiscoveryPending) return;
+    if (sending) {
+      return;
+    }
     setInput('');
     setSending(true);
     setNotice('');
@@ -138,13 +147,29 @@ export default function App() {
       };
       setMessages((current) => [...current, userMessage, assistant]);
 
-      const request: StreamChatRequest = { message: text, session_uuid: sessionId, ...(selectedAgentId ? { agent_id: selectedAgentId } : {}) };
+      const currentVoiceDraft = options.draft;
+      const requestId = currentVoiceDraft ? `voice-${currentVoiceDraft.voice_input_id}` : crypto.randomUUID();
+      const request: StreamChatRequest = {
+        message: text,
+        session_uuid: sessionId,
+        memory_mode: memoryMode,
+        client_request_id: requestId,
+        enable_voice_reply: false,
+        ...(currentVoiceDraft ? { input_type: 'voice_transcript', voice_input_id: currentVoiceDraft.voice_input_id } : {}),
+        ...(selectedAgentId ? { agent_id: selectedAgentId } : {}),
+      };
+      setActiveRequestId(requestId);
+      activeRequestIdRef.current = requestId;
+      let streamedReply = '';
       let locationRequired = false;
       const onEvent = (name: string, payload: Record<string, any>) => {
         if (name === 'location_required') {
           locationRequired = true;
           setNotice(payload.message || '需要定位授权');
           return;
+        }
+        if (name === 'content' && payload.content) {
+          streamedReply += payload.content;
         }
         updateAnswer(temporaryId, name, payload);
       };
@@ -170,13 +195,21 @@ export default function App() {
           ? { ...message, loading: false, status: message.content ? 'success' : 'failed', error: message.content ? undefined : '回复意外中断，请重试。' } as ChatAnswer
           : message));
       }
+      if (terminal.terminalEvent === 'message_end' || terminal.terminalEvent === 'error') setVoiceDraft(null);
     } catch (error) {
-      const message = error instanceof Error ? error.message : '请求失败';
+      const message = error instanceof DOMException && error.name === 'AbortError' ? '已取消本次运行。' : error instanceof Error ? error.message : '请求失败';
       setNotice(message);
       updateAnswer(temporaryId, 'error', { message, route: 'failed' });
     } finally {
+      setActiveRequestId('');
+      activeRequestIdRef.current = '';
       setSending(false);
     }
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    await sendMessage(input, { draft: voiceDraft });
   };
 
   return (
@@ -184,20 +217,52 @@ export default function App() {
       <main className="conversation-column">
         <SophieTopbar currentPath={window.location.pathname} runtimeOnline={runtimeOnline} onNavigate={navigateSophie} />
         <div hidden={route.kind !== 'chat'} style={{ display: route.kind === 'chat' ? 'contents' : 'none' }}>
-          <header className="conversation-header"><p>你只需要说想做什么，Sophie 会说明本轮怎样处理。</p><span className="local-badge">仅在本机访问</span></header>
+          <header className="conversation-header"><p>你只需要说想做什么，Sophie 会说明本轮怎样处理。</p><span className="local-badge">本地优先 · 需要时会使用云端或实时联网</span></header>
           {notice && <div className="scoped-notice" role="status">{notice}</div>}
           <section className="conversation-stream" ref={messagePane} aria-live="polite">
             {messages.length === 0 ? <div className="conversation-empty"><span><Sparkles size={25} /></span><h2>今天想让我帮你做什么？</h2><p>可以聊天、查询实时信息，或执行已支持的本机任务。</p></div>
-              : messages.map((message, index) => <ChatMessage key={message.message_uuid || `${message.role}-${index}`} message={message} />)}
+              : messages.map((message, index) => <ChatMessage key={message.message_uuid || `${message.role}-${index}`} message={message} onResolveTool={async (confirmationId, allow) => { try { const result = await resolveToolConfirmation(confirmationId, allow); setMessages(current => current.map(item => item.message_uuid === result.message_uuid ? { ...item, content: result.answer, status: 'success', runtime: result.runtime } : item)); } catch (error) { setNotice(error instanceof Error ? error.message : '确认操作失败'); } }} />)}
           </section>
           <AgentSelector agents={agents} value={selectedAgentId} onChange={(agentId) => {
             setSelectedAgentId(agentId);
+            setActiveSessionId(undefined);
+            setMessages([]);
             const name = agentId ? agents.find((agent) => agent.agent_id === agentId)?.name || agentId : 'Sophie';
             setNotice(`已切换到 ${name}，后续消息使用该 Agent。`);
           }} />
+          <label className="memory-mode-selector"><span>记忆思考</span><select aria-label="记忆思考模式" value={memoryMode} onChange={(event) => setMemoryMode(event.target.value as typeof memoryMode)}><option value="auto">自动</option><option value="quick">快速回忆</option><option value="deep">深度思考</option></select></label>
+          <RealtimeVoiceConversation
+            active={route.kind === 'chat'}
+            disabled={sessionDiscoveryPending}
+            sessionUuid={activeSessionId}
+            agentId={selectedAgentId}
+            memoryMode={memoryMode}
+            onSessionCommitted={(sessionUuid) => {
+              setActiveSessionId(sessionUuid);
+              void listMessages(sessionUuid)
+                .then((items) => setMessages(items.map(asChatMessage)))
+                .catch((error) => setNotice(error instanceof Error ? error.message : '实时通话记录刷新失败'));
+            }}
+            onNotice={setNotice}
+          />
           <form className="continuous-composer" onSubmit={submit}>
+            <VoiceInputControls
+              disabled={sending || sessionDiscoveryPending}
+              input={input}
+              draft={voiceDraft}
+              onInputChange={setInput}
+              onDraftChange={setVoiceDraft}
+              onNotice={setNotice}
+            />
             <textarea value={input} onChange={(e) => setInput(e.target.value)} placeholder="给 Sophie 发送消息" rows={2} aria-label="消息" />
-            <button type="submit" aria-label="发送" disabled={sessionDiscoveryPending || sending || !input.trim()}><ArrowUp size={20} /></button>
+            <div className="composer-actions">
+              {sending
+                ? <button className="cancel-run-button" type="button" aria-label="取消运行" onClick={() => {
+                  if (activeRequestId) void cancelRuntimeRequest(activeRequestId);
+                  setNotice('正在取消本次运行…');
+                }}><Square size={16} /></button>
+                : <button className="send-button" type="submit" aria-label="发送" disabled={sessionDiscoveryPending || !input.trim()}><ArrowUp size={20} /></button>}
+            </div>
             <p>Sophie 可能会出错。实时回答请检查来源。</p>
           </form>
         </div>
@@ -207,6 +272,7 @@ export default function App() {
         {route.kind === 'settings' && <SettingsWorkbench onNavigate={navigateSophie} />}
         {route.kind === 'knowledge-home' && <KnowledgeBaseListPage onNavigate={navigateSophie} />}
         {route.kind === 'knowledge-detail' && <KnowledgeBasePage knowledgeBaseId={route.knowledgeBaseId} onNavigate={navigateSophie} />}
+        {route.kind === 'memory' && <MemoryBrainPage onNavigate={navigateSophie} />}
         {(route.kind.startsWith('agent') || route.kind.startsWith('component')) && <SophieStudio route={route} onNavigate={navigateSophie}><AgentWorkspace route={route} onNavigate={navigateSophie} /></SophieStudio>}
       </main>
     </div>

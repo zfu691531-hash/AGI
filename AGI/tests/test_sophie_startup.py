@@ -121,7 +121,7 @@ class SophieStartupTest(unittest.TestCase):
                 root=root,
                 runner=runner,
                 which=lambda name: f"/usr/local/bin/{name}",
-                get_json=lambda url: events.append(url) or {"models": [{"name": "qwen3:8b"}]},
+                get_json=lambda url: events.append(url) or {"models": [{"name": "qwen3:8b"}, {"name": "qwen3:1.7b"}]},
                 sleep=lambda _: None,
             )
 
@@ -165,7 +165,7 @@ class SophieStartupTest(unittest.TestCase):
 
     def test_missing_frontend_rejects_missing_node(self):
         def get_text(url):
-            if url.endswith("/sophie/health"):
+            if url.endswith("/sophie/health") or ":7880" in url or ":8081" in url:
                 return '{"status":"ok"}'
             raise OSError("frontend not listening")
 
@@ -208,7 +208,7 @@ class SophieStartupTest(unittest.TestCase):
                 which=lambda name: (
                     f"/usr/local/bin/{name}" if name in {"docker", "ollama"} else None
                 ),
-                get_json=lambda _: {"models": [{"name": "qwen3:8b"}]},
+                get_json=lambda _: {"models": [{"name": "qwen3:8b"}, {"name": "qwen3:1.7b"}]},
                 sleep=lambda _: None,
             )
 
@@ -241,9 +241,15 @@ class SophieStartupTest(unittest.TestCase):
             return process
 
         def get_text(url):
+            if ":7880" in url and any("livekit-server" in " ".join(item[0]) for item in spawned):
+                return "OK"
             if url.endswith("/sophie/health") and any("uvicorn" in item[0] for item in spawned):
                 return '{"status":"ok"}'
-            if url == "http://127.0.0.1:3020/" and any("dev" in item[0] for item in spawned):
+            if ":8081" in url and any("Sophie.voice.livekit_agent" in item[0] for item in spawned):
+                return "OK"
+            if url == "http://127.0.0.1:3020/" and any(
+                cwd == Path("/tmp/sophie/AGI/frontend/react") for _, cwd, _ in spawned
+            ):
                 return "<title>Sophie</title>"
             raise OSError("not listening")
 
@@ -266,11 +272,13 @@ class SophieStartupTest(unittest.TestCase):
 
         owned = launcher.ensure_application_ready()
 
-        self.assertEqual(len(owned), 2)
-        self.assertIn("AGI.main:app", spawned[0][0])
-        self.assertEqual(spawned[0][1], Path("/tmp/sophie"))
-        self.assertIn("dev", spawned[1][0])
-        self.assertEqual(spawned[1][1], Path("/tmp/sophie/AGI/frontend/react"))
+        self.assertEqual(len(owned), 4)
+        self.assertIn("livekit-server", spawned[0][0][0])
+        self.assertIn("AGI.main:app", spawned[1][0])
+        self.assertEqual(spawned[1][1], Path("/tmp/sophie"))
+        self.assertIn("Sophie.voice.livekit_agent", spawned[2][0])
+        self.assertIn("dev", spawned[3][0])
+        self.assertEqual(spawned[3][1], Path("/tmp/sophie/AGI/frontend/react"))
 
         launcher.stop_owned_processes(owned)
         self.assertTrue(all(process.terminated for _, _, process in spawned))
@@ -284,7 +292,7 @@ class SophieStartupTest(unittest.TestCase):
             return process
 
         def get_text(url):
-            if url.endswith("/sophie/health"):
+            if url.endswith("/sophie/health") or ":7880" in url or ":8081" in url:
                 return '{"status":"ok"}'
             if any("dev" in command for command, _, _ in spawned):
                 return "<title>Sophie</title>"

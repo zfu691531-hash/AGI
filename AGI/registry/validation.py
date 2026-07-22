@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any
 
 from AGI.registry.schemas import PromptComposition, RegistryComponentDraft, RegistrySnapshot, RegistryValidationError, RequestScope
@@ -7,8 +8,17 @@ _SUPPORTED_ASSETS = {
     "model": {"qwen3:8b"},
     "provider": {"ollama"},
     "router": {"sophie-router"},
-    "tool": {"weather"},
-    "mcp": {"sophie-local-readonly"},
+    "tool": {"weather", "calculator", "datetime"},
+}
+_CONFIRMATION_POLICIES = {"auto", "confirm_writes", "confirm_all"}
+_MCP_TOOL_CATALOG = {
+    "sophie-local-files": {
+        "list_files", "read_text", "search_files", "file_info",
+        "create_folder", "write_text",
+    },
+    "sophie-git-readonly": {
+        "git_status", "git_log", "git_branches", "git_diff_summary",
+    },
 }
 
 
@@ -23,19 +33,45 @@ def _contains_secret_key(value: Any) -> bool:
 def validate_draft(draft: RegistryComponentDraft, published_lookup: dict[tuple[str, str], object]) -> list[RegistryValidationError]:
     if _contains_secret_key(draft.config):
         return [RegistryValidationError(code="secret_field_forbidden", message="配置不能包含凭据或密钥字段。")]
-    if draft.component_type in _SUPPORTED_ASSETS and draft.config.get("asset_ref") not in _SUPPORTED_ASSETS[draft.component_type]:
+    selected_asset = draft.config.get("implementation_ref") if draft.component_type == "tool" else draft.config.get("asset_ref")
+    if draft.component_type in _SUPPORTED_ASSETS and selected_asset not in _SUPPORTED_ASSETS[draft.component_type]:
         return [RegistryValidationError(code="unsupported_asset_ref", message="只能选择 Sophie 已支持的运行资产。")]
     if draft.component_type == "skill":
         for step in draft.config.get("steps", []):
             reference = (step.get("component_type", ""), step.get("component_id", ""))
             if reference not in published_lookup:
                 return [RegistryValidationError(code="dependency_not_published", message="Skill 步骤必须引用已发布组件。")]
+    if draft.component_type == "tool":
+        if (draft.config.get("implementation_ref") or draft.config.get("asset_ref")) not in _SUPPORTED_ASSETS["tool"]:
+            return [RegistryValidationError(code="unsupported_implementation_ref", message="只能选择 Sophie 已注册的 Tool 实现。")]
+        if draft.config.get("confirmation_policy", "auto") not in _CONFIRMATION_POLICIES:
+            return [RegistryValidationError(code="invalid_confirmation_policy", message="Tool 确认策略无效。")]
+        try:
+            timeout_ms = int(draft.config.get("timeout_ms", 0))
+        except (TypeError, ValueError):
+            timeout_ms = 0
+        if not 100 <= timeout_ms <= 60000:
+            return [RegistryValidationError(code="invalid_timeout", message="Tool 超时必须在 100 到 60000 毫秒之间。")]
     if draft.component_type == "mcp":
-        if draft.config.get("mode") != "read_only":
-            return [RegistryValidationError(code="mcp_read_only_required", message="MCP 基线只允许只读模式。")]
-        tools = draft.config.get("allowed_tools", [])
-        if not isinstance(tools, list) or any(not isinstance(tool, str) or not tool for tool in tools):
+        server_id = draft.config.get("server_definition_id")
+        if server_id not in _MCP_TOOL_CATALOG:
+            return [RegistryValidationError(code="unsupported_mcp_server", message="只能选择 Sophie 已审核并固定实现的 MCP Server。")]
+        root = str(draft.config.get("root_path", "")).strip()
+        if not root or "\x00" in root:
+            return [RegistryValidationError(code="invalid_mcp_root", message="请选择有效的授权目录。")]
+        tools = draft.config.get("enabled_tools", ())
+        if not isinstance(tools, (list, tuple)) or any(not isinstance(tool, str) or not tool for tool in tools):
             return [RegistryValidationError(code="invalid_mcp_allowlist", message="MCP 必须配置明确的工具白名单。")]
+        if not set(tools).issubset(_MCP_TOOL_CATALOG[server_id]):
+            return [RegistryValidationError(code="mcp_tool_not_found", message="连接包含未获支持的 MCP Tool。")]
+        if draft.config.get("confirmation_policy", "confirm_writes") not in _CONFIRMATION_POLICIES:
+            return [RegistryValidationError(code="invalid_confirmation_policy", message="MCP 确认策略无效。")]
+        try:
+            timeout_ms = int(draft.config.get("timeout_ms", 10000))
+        except (TypeError, ValueError):
+            timeout_ms = 0
+        if not 100 <= timeout_ms <= 60000:
+            return [RegistryValidationError(code="invalid_timeout", message="MCP 超时必须在 100 到 60000 毫秒之间。")]
     return []
 
 
@@ -67,4 +103,29 @@ def safe_draft_test(draft: RegistryComponentDraft, published_lookup: dict[tuple[
     for step in draft.config.get("steps", []):
         if step.get("mode") not in ("simulate", "read_only"):
             raise ValueError("safe test only allows simulate or read_only steps")
+    if draft.component_type == "mcp":
+        from Sophie.mcp.client import client_for
+        root = Path(str(draft.config["root_path"])).expanduser()
+        if not root.exists() or not root.is_dir():
+            return {
+                "ok": False,
+                "errors": [{
+                    "code": "mcp_root_not_found",
+                    "message": "授权目录不存在；连接测试不会自动创建目录。",
+                }],
+            }
+        client = client_for(str(draft.config["server_definition_id"]), str(root), int(draft.config.get("timeout_ms", 10000)))
+        try:
+            tools = client.discover()
+        except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
+            return {
+                "ok": False,
+                "errors": [{"code": "mcp_connection_failed", "message": str(exc)}],
+            }
+        return {"ok": True, "mode": "connection", "connection_state": "ready", "discovered_tools": [
+            {"name": item["name"], "description": item.get("description", ""), "input_schema": item.get("inputSchema", {}),
+             "read_only": item.get("annotations", {}).get("readOnlyHint", False)} for item in tools
+        ], "root_path": client.root_path}
+    if draft.component_type == "tool":
+        return {"ok": True, "mode": "contract", "implementation_ref": draft.config.get("implementation_ref") or draft.config.get("asset_ref")}
     return {"ok": True, "mode": "safe"}

@@ -12,6 +12,7 @@ from AGI.registry.schemas import RegistryComponentDraft, RegistryComponentVersio
 from AGI.registry.validation import compose_prompts
 from AGI.services.agent_runtime import AgentRequestRuntime
 from AGI.services.chat_service import AGIChatService
+from AGI.services.memory_extraction_service import MemoryCandidate
 from Sophie.desktop.contracts import ProcessingRoute, RequestKind, RouteDecision
 
 
@@ -145,6 +146,84 @@ def test_explicit_only_agent_requires_user_instruction(agent_version):
 
     assert runtime.select(None, "帮我润色一下") == (None, "sophie_default")
     assert runtime.select(None, "请让写作 Agent 帮我润色") == ("writing-agent", "user_instruction")
+
+
+def test_agent_skill_version_resolves_registered_implementation_ref(runtime, registry_snapshot):
+    copied_skill = registry_snapshot.components[2].model_copy(update={
+        "component_id": "news-copy",
+        "config": {"implementation_ref": "news_research", "steps": []},
+    })
+    moved = registry_snapshot.model_copy(update={
+        "components": (*registry_snapshot.components[:2], copied_skill),
+        "component_versions": {"writing-prompt": "prompt-version-1", "other-prompt": "prompt-version-other", "news-copy": "skill-version-1"},
+    })
+
+    resolved = runtime.resolve("writing-agent", moved)
+
+    assert resolved.skill_component_ids == ("news_research",)
+
+
+def test_confirmed_memory_candidate_is_exposed_as_proposal_without_silent_write(monkeypatch):
+    candidate = MemoryCandidate(
+        should_remember=True,
+        intent="store",
+        content="用户偏好中文回答",
+        title="语言偏好",
+        memory_type="preference",
+        level=2,
+        evidence_spans=["偏好中文回答"],
+        importance=.9,
+        confidence=.95,
+        verdict="ACCEPT",
+        review_status="confirmed",
+    )
+
+    class Proposal:
+        proposal_id = "proposal-1"
+
+        @staticmethod
+        def model_dump(**_kwargs):
+            return {
+                "proposal_id": "proposal-1",
+                "user_id": "u1",
+                "agent_id": None,
+                "proposed_content": "用户偏好中文回答",
+                "proposed_title": "语言偏好",
+                "proposed_type": "preference",
+                "proposed_level": 2,
+                "confidence": .95,
+                "status": "pending",
+            }
+
+    writes = []
+    service = AGIChatService.__new__(AGIChatService)
+    service.cognitive_memory = SimpleNamespace(
+        propose=lambda *_args, **_kwargs: Proposal(),
+        autonomously_store=lambda *_args, **_kwargs: writes.append(True),
+    )
+    monkeypatch.setattr(
+        "AGI.services.chat_service.MemoryExtractionService",
+        lambda **_kwargs: SimpleNamespace(extract=lambda *_args: candidate),
+    )
+
+    update = service._active_memory_update(
+        "u1",
+        None,
+        SimpleNamespace(
+            content="我偏好中文回答",
+            message_uuid="user-1",
+            session_uuid="s1",
+        ),
+        "好的",
+        SimpleNamespace(agent_version=None),
+        SimpleNamespace(),
+    )
+    activity, proposal = service._memory_runtime_fields(update)
+
+    assert writes == []
+    assert activity["proposal_created"] is True
+    assert proposal["proposal_id"] == "proposal-1"
+    assert proposal["proposed_content"] == "用户偏好中文回答"
 
 
 def test_unknown_or_unpublished_agent_is_rejected(runtime, registry_snapshot):

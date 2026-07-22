@@ -37,11 +37,12 @@ class AgentStore(Protocol):
     def apply_version(self, version: AgentVersion) -> None: ...
     def component_version_types(self, version_ids: tuple[str, ...]) -> dict[str, str]: ...
     def component_version_details(self, version_ids: tuple[str, ...]) -> dict[str, tuple[str, str]]: ...
+    def component_version_specs(self, version_ids: tuple[str, ...]) -> dict[str, dict]: ...
     def current_published_version(self, agent_id: str) -> AgentVersion | None: ...
 
 
 class InMemoryAgentStore:
-    def __init__(self, component_versions: dict[str, str] | None = None):
+    def __init__(self, component_versions: dict[str, str | dict] | None = None):
         self.component_versions = dict(component_versions or {})
         self.drafts: dict[str, AgentDraft] = {}
         self.versions: dict[str, list[AgentVersion]] = {}
@@ -78,10 +79,30 @@ class InMemoryAgentStore:
         self.current_version_ids[version.agent_id] = version.version_id
 
     def component_version_types(self, version_ids):
-        return {version_id: self.component_versions[version_id] for version_id in version_ids if version_id in self.component_versions}
+        return {
+            version_id: value if isinstance(value, str) else str(value.get("component_type", ""))
+            for version_id in version_ids if (value := self.component_versions.get(version_id)) is not None
+        }
 
     def component_version_details(self, version_ids):
-        return {version_id: (version_id, self.component_versions[version_id]) for version_id in version_ids if version_id in self.component_versions}
+        return {
+            version_id: (
+                str(value.get("component_id", version_id)) if isinstance(value, dict) else version_id,
+                str(value.get("component_type", "")) if isinstance(value, dict) else value,
+            )
+            for version_id in version_ids if (value := self.component_versions.get(version_id)) is not None
+        }
+
+    def component_version_specs(self, version_ids):
+        return {
+            version_id: ({**value} if isinstance(value, dict) else {
+                "component_id": version_id,
+                "component_type": value,
+                "execution_status": "executable",
+                "declared_by_test_store": True,
+            })
+            for version_id in version_ids if (value := self.component_versions.get(version_id)) is not None
+        }
 
     def current_published_version(self, agent_id):
         version_id = self.current_version_ids.get(agent_id)
@@ -197,6 +218,14 @@ class MySQLAgentStore:
                 result[version_id] = (content["component_id"], content["component_type"])
         return result
 
+    def component_version_specs(self, version_ids: tuple[str, ...]):
+        result = {}
+        for version_id in version_ids:
+            row = AGIRegistryVersion.find_one_by(version_id=version_id)
+            if row:
+                result[version_id] = json.loads(row.content_json)
+        return result
+
 
 class AgentService:
     def __init__(self, store: AgentStore, runtime):
@@ -241,10 +270,6 @@ class AgentService:
             for version_id in draft.prompt_version_ids if found.get(version_id) not in (None, "prompt")
         )
         errors.extend(
-            {"code": "component_version_type_mismatch", "message": f"组件版本类型错误：{version_id} 应为 skill"}
-            for version_id in draft.skill_version_ids if found.get(version_id) not in (None, "skill")
-        )
-        errors.extend(
             {"code": "component_version_type_mismatch", "message": f"组件版本类型错误：{version_id} 应为 tool"}
             for version_id in draft.tool_version_ids if found.get(version_id) not in (None, "tool")
         )
@@ -252,7 +277,27 @@ class AgentService:
             {"code": "component_version_type_mismatch", "message": f"组件版本类型错误：{version_id} 应为 mcp"}
             for version_id in draft.mcp_tool_version_ids if found.get(version_id) not in (None, "mcp")
         )
-        result = AgentTestResult(ok=not errors, errors=tuple(errors), checked_component_versions=tuple(found))
+        errors.extend(
+            {"code": "component_version_type_mismatch", "message": f"组件版本类型错误：{version_id} 应为 skill"}
+            for version_id in draft.skill_version_ids if found.get(version_id) not in (None, "skill")
+        )
+        capability_ids = draft.skill_version_ids + draft.tool_version_ids + draft.mcp_tool_version_ids
+        specs = self.store.component_version_specs(capability_ids)
+        execution_errors = self._execution_gate_errors(capability_ids, found, specs)
+        errors.extend(execution_errors)
+        case_results = tuple({
+            "test_case": test_case,
+            "status": "contract_verified" if not errors else "failed",
+            "executed": False,
+            "verification": "static_executability_gate",
+            "errors": tuple(error["code"] for error in errors),
+        } for test_case in draft.test_cases)
+        result = AgentTestResult(
+            ok=not errors,
+            errors=tuple(errors),
+            checked_component_versions=tuple(found),
+            case_results=case_results,
+        )
         self.store.save_test_result(agent_id, result, _fingerprint(draft))
         return result
 
@@ -355,3 +400,34 @@ class AgentService:
                 return True
             seen[component_id] = version_id
         return False
+
+    @staticmethod
+    def _execution_gate_errors(version_ids: tuple[str, ...], found: dict[str, str], specs: dict[str, dict]) -> list[dict[str, str]]:
+        supported_tools = {"weather", "calculator", "datetime"}
+        supported_mcp_servers = {"sophie-local-files", "sophie-git-readonly"}
+        errors = []
+        for version_id in version_ids:
+            component_type = found.get(version_id)
+            if component_type not in {"skill", "tool", "mcp"}:
+                continue
+            spec = specs.get(version_id, {})
+            config = spec.get("config") if isinstance(spec.get("config"), dict) else spec
+            declared_status = str(spec.get("execution_status") or config.get("execution_status") or config.get("status") or "").lower()
+            if declared_status == "planned":
+                errors.append({"code": "planned", "message": f"组件尚在规划中，不能发布 Agent：{version_id}"})
+                continue
+            if declared_status == "not_executable":
+                errors.append({"code": "not_executable", "message": f"组件不可执行，不能发布 Agent：{version_id}"})
+                continue
+            if spec.get("declared_by_test_store") and declared_status == "executable":
+                continue
+            executable = False
+            if component_type == "skill":
+                executable = bool(config.get("implementation_ref") or config.get("steps"))
+            elif component_type == "tool":
+                executable = (config.get("implementation_ref") or config.get("asset_ref")) in supported_tools
+            elif component_type == "mcp":
+                executable = config.get("server_definition_id") in supported_mcp_servers and bool(config.get("enabled_tools"))
+            if not executable:
+                errors.append({"code": "not_executable", "message": f"未找到已注册的可执行实现：{version_id}"})
+        return errors

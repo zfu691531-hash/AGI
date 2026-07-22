@@ -9,9 +9,7 @@ router = APIRouter(prefix="/registry", tags=["Sophie Registry"])
 
 
 def get_registry_service() -> RegistryService:
-    service = RegistryService(MySQLRegistryStore(), registry_runtime)
-    service.ensure_initial_drafts()
-    return service
+    return RegistryService(MySQLRegistryStore(), registry_runtime)
 
 
 @router.get("/components")

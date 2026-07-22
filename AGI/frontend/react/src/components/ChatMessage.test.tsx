@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { ChatAnswer } from '../types';
 import { ChatMessage } from './ChatMessage';
@@ -47,6 +47,14 @@ describe('ChatMessage', () => {
     expect(screen.getByText('写作助手 · v1')).toBeInTheDocument();
 
     rerender(<ChatMessage message={answer} />);
-    expect(screen.queryByText(/Agent|agent-v1|写作助手/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/agent-v1|写作助手/)).not.toBeInTheDocument();
+  });
+
+  it('shows an explicit one-time Tool confirmation', () => {
+    const resolve = vi.fn();
+    render(<ChatMessage onResolveTool={resolve} message={{ ...answer, error: undefined, runtime: { ...answer.runtime!, tool_confirmation: { confirmation_id: 'c1', summary: '创建文件夹“验收”', status: 'pending' } } }} />);
+    expect(screen.getByText('创建文件夹“验收”')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '允许这一次' }));
+    expect(resolve).toHaveBeenCalledWith('c1', true);
   });
 });

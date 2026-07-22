@@ -63,11 +63,19 @@ def test_safe_skill_test_refuses_write_step():
         safe_draft_test(draft, {("tool", "files"): object()})
 
 
-def test_accepts_only_allowlisted_read_only_mcp_baseline():
+def test_accepts_only_fixed_stdio_mcp_with_explicit_tool_allowlist():
     valid = RegistryComponentDraft(
         component_id="mcp-local", component_type="mcp", origin="user", name="Local MCP",
-        config={"asset_ref": "sophie-local-readonly", "mode": "read_only", "allowed_tools": ["weather"]},
+        config={
+            "server_definition_id": "sophie-local-files",
+            "root_path": "/tmp/sophie-mcp-test",
+            "enabled_tools": ["list_files", "read_text"],
+            "confirmation_policy": "confirm_writes",
+            "timeout_ms": 10000,
+        },
     )
     assert validate_draft(valid, {}) == []
-    writable = valid.model_copy(update={"config": {**valid.config, "mode": "write"}})
-    assert validate_draft(writable, {})[0].code == "mcp_read_only_required"
+    arbitrary_server = valid.model_copy(update={"config": {**valid.config, "server_definition_id": "run-any-command"}})
+    assert validate_draft(arbitrary_server, {})[0].code == "unsupported_mcp_server"
+    overbroad = valid.model_copy(update={"config": {**valid.config, "enabled_tools": ["list_files", "shell"]}})
+    assert validate_draft(overbroad, {})[0].code == "mcp_tool_not_found"

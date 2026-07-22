@@ -8,6 +8,7 @@ describe('parseSophieRoute', () => {
     ['/agent/guide', { kind: 'agent-guide' }],
     ['/agent/agents/writing-agent', { kind: 'agent-recipe', agentId: 'writing-agent' }],
     ['/agent/agents/writing-agent/history', { kind: 'agent-recipe-history', agentId: 'writing-agent' }],
+    ['/agent/agents/writing-agent/memory', { kind: 'agent-memory', agentId: 'writing-agent' }],
     ['/components', { kind: 'component-home' }],
     ['/components/prompt', { kind: 'component-collection', componentType: 'prompt' }],
     ['/components/prompt/default-chat', { kind: 'component-detail', componentType: 'prompt', componentId: 'default-chat' }],
@@ -19,6 +20,7 @@ describe('parseSophieRoute', () => {
     ['/runs', { kind: 'runs' }],
     ['/runs/message-1', { kind: 'run-detail', messageId: 'message-1' }],
     ['/settings', { kind: 'settings' }],
+    ['/memory', { kind: 'memory' }],
   ])('parses %s', (pathname, expected) => {
     expect(parseSophieRoute(pathname)).toEqual(expected);
   });

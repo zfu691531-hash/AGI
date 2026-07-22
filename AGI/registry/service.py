@@ -1,6 +1,7 @@
 import uuid
 import json
 import difflib
+import hashlib
 from dataclasses import dataclass
 
 from AGI.registry.schemas import RegistryComponentDraft, RegistryComponentVersion, RegistrySnapshot
@@ -149,7 +150,25 @@ class RegistryService:
         templates = {
             "prompt": {"content": "", "scope": {"route": "chat"}},
             "skill": {"input_schema": {"type": "object"}, "output_schema": {"type": "object"}, "steps": [], "failure_policy": "stop", "test_cases": []},
-            "mcp": {"asset_ref": "sophie-local-readonly", "mode": "read_only", "allowed_tools": []},
+            "tool": {
+                "implementation_ref": "weather",
+                "description": "查询指定地点或当前位置的实时天气。",
+                "input_constraints": {},
+                "read_only": True,
+                "confirmation_policy": "auto",
+                "timeout_ms": 15000,
+                "test_cases": [{"location": "上海"}],
+            },
+            "mcp": {
+                "server_definition_id": "sophie-local-files",
+                "description": "访问你明确授权目录中的文件。",
+                "root_path": "~/Documents/Sophie MCP",
+                "desired_state": "stopped",
+                "enabled_tools": ["list_files", "read_text", "search_files", "file_info", "create_folder", "write_text"],
+                "confirmation_policy": "confirm_writes",
+                "timeout_ms": 10000,
+                "test_cases": [{"tool": "list_files", "arguments": {"relative_path": "."}}],
+            },
         }
         if component_type not in templates:
             raise ValueError("component_type_not_creatable")
@@ -193,6 +212,7 @@ class RegistryService:
         if draft is None:
             return {"ok": False, "errors": [{"code": "draft_not_found", "message": "草稿不存在。"}]}
         result = safe_draft_test(draft, self._published_lookup())
+        result["draft_fingerprint"] = hashlib.sha256(draft.model_dump_json().encode()).hexdigest()
         self.store.save_test_run(component_id, result)
         return result
 
@@ -217,10 +237,44 @@ class RegistryService:
                 config={"content": "请使用清晰、自然、简洁的中文表达。", "scope": {"route": "chat"}},
             ))
 
-    def publish(self, component_id: str) -> PublishResult:
+    def ensure_builtin_capabilities(self, *, publish: bool = False) -> None:
+        """Explicitly bootstrap the built-in executable capability catalog.
+
+        This method intentionally remains separate from read methods.  Callers
+        must invoke it from a startup or migration boundary, never while
+        servicing a GET request: Tool/MCP tests may launch fixed local
+        transports and publishing changes the active Registry snapshot.
+
+        The default is deliberately read-safe because the current API
+        dependency constructs this service for both reads and writes.  Startup
+        migration code must opt in with ``publish=True``.
+        """
+        if not publish:
+            return
+        from AGI.registry.runtime import build_builtin_capability_drafts
+
+        for builtin in build_builtin_capability_drafts():
+            existing = self.get_draft(builtin.component_id)
+            if existing is None or (existing.origin == "system" and existing.config != builtin.config):
+                self.store.save_draft(builtin)
+            versions = self.store.versions_for(builtin.component_id)
+            if versions and versions[-1].config == builtin.config and versions[-1].name == builtin.name:
+                continue
+            if builtin.component_type in ("tool", "mcp"):
+                tested = self.test_draft(builtin.component_id)
+                if not tested.get("ok"):
+                    continue
+            self.publish(builtin.component_id)
+
+    def publish(self, component_id: str, *, require_current_test: bool = True) -> PublishResult:
         draft = self.get_draft(component_id)
         if draft is None:
             return PublishResult(applied=False, error="draft_not_found")
+        if require_current_test and draft.component_type in ("tool", "mcp"):
+            runs = self.store.test_runs_for(component_id)
+            expected = hashlib.sha256(draft.model_dump_json().encode()).hexdigest()
+            if not runs or runs[0].get("status") != "passed" or runs[0].get("result", {}).get("draft_fingerprint") != expected:
+                return PublishResult(applied=False, error="component_test_required")
         errors = validate_draft(draft, self._published_lookup(excluding=component_id))
         if errors:
             return PublishResult(applied=False, error=errors[0].code)
@@ -246,7 +300,11 @@ class RegistryService:
         if version is None:
             return PublishResult(applied=False, error="version_not_found")
         self.store.save_draft(RegistryComponentDraft(**version.model_dump(exclude={"version_id", "version_number"})))
-        return self.publish(component_id)
+        # The source is an immutable version that already crossed the publish
+        # boundary.  Requiring a fresh external MCP connection test would make
+        # rollback unavailable precisely when a broken new connection must be
+        # removed.
+        return self.publish(component_id, require_current_test=False)
 
     def _published_lookup(self, excluding: str | None = None) -> dict[tuple[str, str], object]:
         return {(item.component_type, item.component_id): item for item in self.store.current_snapshot().components if item.component_id != excluding}

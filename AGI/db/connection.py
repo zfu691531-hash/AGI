@@ -86,6 +86,12 @@ def init_agi_tables() -> None:
         AGIKnowledgeIndexVersion,
         AGIKnowledgeIngestionJob,
     )
+    from AGI.models.db.cognitive_memory import (
+        AGICognitiveMemory, AGIMemoryDreamRun, AGIMemoryGrantRow, AGIMemoryOutbox,
+        AGIMemoryProposalRow, AGIMemoryRevision, AGIMemorySessionScope,
+        AGIMemoryNeuralState, AGIMemorySynapse, AGIMemoryNeuralEvent,
+        AGIMemoryForgetReceipt,
+    )
 
     for model in (
         AGISession,
@@ -113,6 +119,17 @@ def init_agi_tables() -> None:
         AGIKnowledgeIngestionJob,
         AGIAgentKnowledgeBinding,
         AGISophieSettings,
+        AGICognitiveMemory,
+        AGIMemoryRevision,
+        AGIMemoryProposalRow,
+        AGIMemoryGrantRow,
+        AGIMemoryOutbox,
+        AGIMemorySessionScope,
+        AGIMemoryDreamRun,
+        AGIMemoryNeuralState,
+        AGIMemorySynapse,
+        AGIMemoryNeuralEvent,
+        AGIMemoryForgetReceipt,
     ):
         ok = model.create_table()
         if not ok:

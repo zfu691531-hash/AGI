@@ -16,8 +16,10 @@ describe('C2 status color contract', () => {
 describe('continuous composer layout contract', () => {
   it('keeps the stream, agent selector and composer in stable rows when the optional notice is absent', () => {
     expect(c2Styles).toMatch(/\.conversation-stream\s*\{[^}]*grid-row:\s*4;/s);
-    expect(c2Styles).toMatch(/\.agent-selector\s*\{[^}]*grid-row:\s*5;/s);
-    expect(c2Styles).toMatch(/\.continuous-composer\s*\{[^}]*grid-row:\s*6;/s);
+    expect(c2Styles).toMatch(/\.agent-selector-shell\s*\{[^}]*grid-row:\s*5;/s);
+    expect(c2Styles).toMatch(/\.memory-mode-selector\s*\{[^}]*grid-row:\s*6;/s);
+    expect(c2Styles).toMatch(/\.realtime-voice-launch,[\s\S]*?grid-row:\s*7;/s);
+    expect(c2Styles).toMatch(/\.continuous-composer\s*\{[^}]*grid-row:\s*8;/s);
   });
 });
 

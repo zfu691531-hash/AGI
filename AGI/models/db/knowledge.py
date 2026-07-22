@@ -104,6 +104,24 @@ class AGIKnowledgeDocument(AGIBaseDBModel):
         self.document_id = self.document_id or uuid.uuid4().hex
         return super().save()
 
+    def clear_ingestion_error(self) -> bool:
+        """Explicitly write SQL NULL; BaseDBModel.update ignores None values."""
+        if self.id is None:
+            return False
+        db = self.get_db_connection()
+        if db is None:
+            return False
+        table = self.get_table_name_with_db()
+        affected = db.execute(
+            f"UPDATE {table} SET error_code=NULL, error_message=NULL WHERE id=%s",
+            (self.id,), commit=True,
+        )
+        if affected > 0:
+            self.error_code = None
+            self.error_message = None
+            return True
+        return False
+
 
 class AGIKnowledgeChunk(AGIBaseDBModel):
     table_alias: ClassVar[str] = "agi_knowledge_chunks"

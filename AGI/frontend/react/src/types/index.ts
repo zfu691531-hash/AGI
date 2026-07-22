@@ -53,6 +53,12 @@ export interface AnswerRuntime {
   agent?: AgentTrace;
   timing?: ProviderTiming;
   error?: string | { type?: string; message?: string };
+  memory?: import('../memory/memoryTypes').MemoryTrace;
+  memory_proposal?: import('../memory/memoryTypes').MemoryProposal | null;
+  memory_activity?: { action: 'created'|'updated'|'unchanged'|'forget_detected'|'realtime_fast_path'|'review_required'|'rejected'|'below_importance_threshold'|'below_confidence_threshold'; source?: 'model'|'memory_jury'; memory_id?: string; title?: string; memory_type?: string; level?: number; scope?: string; confidence?: number; requires_review?: boolean; short_memory_preserved?: boolean } | null;
+  tool_confirmation?: { confirmation_id: string; summary: string; status: 'pending' | 'approved' | 'denied' };
+  input?: VoiceInputTrace;
+  voice_reply?: { status: string; provider?: string; playback_id?: string; error_msg?: string };
 }
 
 export interface ProviderTiming {
@@ -95,6 +101,35 @@ export interface ContextTrace {
     cloud_allowed: boolean;
     score: number;
   }>;
+}
+
+export interface VoiceInputTrace {
+  type: 'text' | 'voice_transcript';
+  voice_input_id?: string;
+  recording_duration_ms?: number;
+  asr_provider?: string;
+  asr_duration_ms?: number;
+  refinement_status?: string;
+  refinement_duration_ms?: number;
+  was_edited?: boolean;
+}
+
+export interface VoiceInputDraft {
+  voice_input_id: string;
+  status: 'created' | 'uploaded' | 'transcribing' | 'refining' | 'ready' | 'failed' | 'cancelled' | 'sent';
+  language: string;
+  mime_type?: string;
+  duration_ms?: number;
+  raw_transcript: string;
+  refined_transcript: string;
+  refinement_status: string;
+  asr_provider?: string;
+  asr_duration_ms?: number;
+  refinement_duration_ms?: number;
+  was_edited: boolean;
+  error_code?: string;
+  error_message?: string;
+  expires_at: number;
 }
 
 export interface RegistryTrace {
@@ -180,7 +215,11 @@ export interface ChatStartPayload {
 
 export interface StreamChatRequest {
   message: string;
+  input_type?: 'text' | 'voice_transcript' | 'realtime_voice';
+  voice_input_id?: string;
+  client_request_id?: string;
   agent_id?: string;
+  memory_mode?: 'auto' | 'quick' | 'deep';
   session_uuid?: string;
   is_thinking?: boolean;
   enable_voice_reply?: boolean;

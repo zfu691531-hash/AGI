@@ -1,6 +1,7 @@
 import type {
   ApiEnvelope,
   AGICapabilities,
+  AnswerRuntime,
   AuthUser,
   DocumentRecord,
   DrawingTask,
@@ -18,6 +19,7 @@ import type {
   SophieSettingsValues,
   StreamChatRequest,
   Task,
+  VoiceInputDraft,
 } from '../types';
 
 const ACCESS_TOKEN_KEY = 'agi_access_token';
@@ -116,6 +118,30 @@ export async function getCapabilities() {
   return res.data;
 }
 
+export type RealtimeVoiceSession = {
+  url: string;
+  token: string;
+  room_name: string;
+  participant_identity: string;
+  agent_name: string;
+  expires_at: number;
+  transport: 'livekit-webrtc';
+  microphone_active: false;
+};
+
+export async function createRealtimeVoiceSession(body: {
+  session_uuid?: string;
+  agent_id?: string;
+  memory_mode: 'auto' | 'quick' | 'deep';
+  voice_id: string;
+}) {
+  const res = await request<ApiEnvelope<RealtimeVoiceSession>>('/agi/voice/realtime/sessions', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  return res.data;
+}
+
 export async function getSophieDiagnostics(limit = 30) {
   const res = await request<ApiEnvelope<SophieDiagnostics>>(`/sophie/diagnostics?limit=${limit}`);
   return res.data;
@@ -152,6 +178,14 @@ export async function getRunRecord(messageUuid: string) {
   return res.data;
 }
 
+export async function resolveToolConfirmation(confirmationId: string, allow: boolean) {
+  const res = await request<ApiEnvelope<{ message_uuid: string; session_uuid: string; answer: string; runtime: AnswerRuntime }>>(
+    `/agi/tool-confirmations/${encodeURIComponent(confirmationId)}/resolve`,
+    { method: 'POST', body: JSON.stringify({ allow }) },
+  );
+  return res.data;
+}
+
 export async function chat(message: string, session_uuid?: string) {
   const res = await request<ApiEnvelope<{
     session_uuid: string;
@@ -172,13 +206,15 @@ export async function chat(message: string, session_uuid?: string) {
 export async function streamChat(
   body: StreamChatRequest,
   onEvent: (event: string, payload: any) => void,
-) {
+  options: { signal?: AbortSignal } = {},
+): Promise<{ terminalEvent: 'message_end' | 'error' | 'eof' }> {
   const res = await fetch('/agi/chat/stream', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
+    signal: options.signal,
   });
   if (!res.ok) throw new Error(await normalizeApiError(res));
   if (!res.body) throw new Error('服务器没有返回流式响应');
@@ -223,6 +259,73 @@ export async function streamChat(
   buffer += decoder.decode();
   if (buffer.trim()) emitFrame(buffer);
   return { terminalEvent };
+}
+
+export async function createVoiceInput(language = 'zh') {
+  const res = await request<ApiEnvelope<VoiceInputDraft>>('/agi/voice/inputs', {
+    method: 'POST', body: JSON.stringify({ language }),
+  });
+  return res.data;
+}
+
+export async function uploadVoiceInputAudio(voiceInputId: string, audio: Blob, durationMs: number) {
+  const form = new FormData();
+  const extension = audio.type.includes('ogg') ? 'ogg' : audio.type.includes('mp4') ? 'm4a' : 'webm';
+  form.append('audio', audio, `recording.${extension}`);
+  form.append('duration_ms', String(durationMs));
+  const res = await fetch(`/agi/voice/inputs/${encodeURIComponent(voiceInputId)}/audio`, { method: 'POST', body: form });
+  if (!res.ok) throw new Error(await normalizeApiError(res));
+  return ((await res.json()) as ApiEnvelope<VoiceInputDraft>).data;
+}
+
+export async function transcribeVoiceInput(voiceInputId: string, refine = true) {
+  const res = await request<ApiEnvelope<VoiceInputDraft>>(`/agi/voice/inputs/${encodeURIComponent(voiceInputId)}/transcribe`, {
+    method: 'POST', body: JSON.stringify({ refine }),
+  });
+  return res.data;
+}
+
+export async function updateVoiceTranscript(voiceInputId: string, text: string) {
+  const res = await request<ApiEnvelope<VoiceInputDraft>>(`/agi/voice/inputs/${encodeURIComponent(voiceInputId)}/transcript`, {
+    method: 'PATCH', body: JSON.stringify({ text }),
+  });
+  return res.data;
+}
+
+export async function cancelVoiceInput(voiceInputId: string) {
+  const res = await request<ApiEnvelope<VoiceInputDraft>>(`/agi/voice/inputs/${encodeURIComponent(voiceInputId)}/cancel`, { method: 'POST' });
+  return res.data;
+}
+
+export async function cancelRuntimeRequest(requestId: string) {
+  const res = await request<ApiEnvelope<{ request_id: string; status: string }>>(`/agi/requests/${encodeURIComponent(requestId)}/cancel`, { method: 'POST' });
+  return res.data;
+}
+
+export async function listNeuralVoices() {
+  const res = await request<ApiEnvelope<{
+    voices: Array<{ id: string; name: string; description: string; language: string }>;
+    provider: string;
+    runtime_installed: boolean;
+    model_ready: boolean;
+    worker_ready: boolean;
+  }>>('/agi/voice/neural/voices');
+  return res.data;
+}
+
+export async function synthesizeNeuralVoice(text: string, voice: string, instruct?: string, signal?: AbortSignal) {
+  const res = await fetch('/agi/voice/neural/synthesize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, voice, instruct }),
+    signal,
+  });
+  if (!res.ok) throw new Error(await normalizeApiError(res));
+  return {
+    audio: await res.blob(),
+    provider: res.headers.get('X-Sophie-Voice-Provider') || 'qwen3-tts-mlx',
+    generationMs: Number(res.headers.get('X-Sophie-Generation-Ms') || 0),
+  };
 }
 
 export async function createDrawing(prompt: string, session_uuid?: string) {

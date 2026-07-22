@@ -60,6 +60,16 @@ describe('answer runtime reducer', () => {
     });
   });
 
+  it('keeps voice input trace and playback controls from stream events', () => {
+    const next = applyStreamEvent(answer('a'), 'message_end', {
+      answer: '完成',
+      input: { type: 'voice_transcript', asr_provider: 'whisper.cpp' },
+      voice_reply: { status: 'success', playback_id: 'play-1' },
+    });
+    expect(next.runtime?.input).toMatchObject({ type: 'voice_transcript', asr_provider: 'whisper.cpp' });
+    expect(next.runtime?.voice_reply?.playback_id).toBe('play-1');
+  });
+
   it('marks an error as terminal and offers a scoped suggestion', () => {
     const failed = applyStreamEvent(answer('a'), 'error', { message: '实时来源不可用', route: 'cloud_search' });
 

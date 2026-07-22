@@ -3,6 +3,88 @@ from threading import RLock
 from AGI.registry.schemas import RegistrySnapshot
 
 
+def build_builtin_capability_drafts():
+    """Sophie-owned capabilities with real Runtime implementations.
+
+    These definitions are deliberately fixed to registered implementations.  The
+    Registry can version and bind them, but cannot turn them into arbitrary code.
+    """
+    from AGI.registry.schemas import RegistryComponentDraft
+
+    skill_specs = (
+        ("calculator", "安全计算器", "计算基础算术表达式，不使用 eval，也不执行任何代码。", False),
+        ("datetime", "日期时间", "回答当前日期、时间、星期和时区。", False),
+        ("news_research", "新闻检索", "检索公开新闻源并返回可核验的来源链接。", True),
+        ("webpage_reader", "网页阅读", "读取用户提供的网页，提取标题、正文摘要与来源。", True),
+        ("document_qa", "文档问答", "基于已上传文档片段回答问题并给出文档引用。", False),
+        ("research_brief", "研究简报", "把新闻、网页和文档材料整理成结构化简报。", False),
+        ("notes", "笔记", "把用户明确要求保存的内容沉淀为本地笔记。", False),
+        ("task", "待办", "识别明确待办并生成需要用户确认的任务建议。", False),
+        ("text_stats", "文本统计", "统计字符、中文字符、英文单词、行数和段落数。", False),
+        ("json_formatter", "JSON 校验与格式化", "在本地校验 JSON 并输出易读格式。", False),
+        ("unit_converter", "单位换算", "在本地换算常见长度、重量、温度和数据容量单位。", False),
+        ("meeting_actions", "会议行动项", "从会议记录中提取负责人、截止时间和下一步行动。", False),
+    )
+    skills = tuple(RegistryComponentDraft(
+        component_id=implementation_ref,
+        component_type="skill",
+        origin="system",
+        name=name,
+        config={
+            "implementation_ref": implementation_ref,
+            "description": description,
+            "input_schema": {"type": "object"},
+            "output_schema": {"type": "object"},
+            "requires_online": requires_online,
+            "risk_level": "low",
+            "steps": [],
+            "failure_policy": "continue",
+        },
+    ) for implementation_ref, name, description, requires_online in skill_specs)
+    return (*skills,
+        RegistryComponentDraft(
+            component_id="daily-ai-news", component_type="skill", origin="system", name="每日 AI 新闻",
+            config={"implementation_ref": "news_research", "description": "检索并整理近期 AI 新闻，返回可核验的来源链接。",
+                    "input_schema": {"type": "object"}, "output_schema": {"type": "object"},
+                    "requires_online": True, "risk_level": "low", "steps": [], "failure_policy": "continue"},
+        ),
+        RegistryComponentDraft(
+            component_id="weather-tool", component_type="tool", origin="system", name="实时天气",
+            config={"implementation_ref": "weather", "description": "查询当前位置或指定地点的实时天气与今日预报。",
+                    "read_only": True, "confirmation_policy": "auto", "timeout_ms": 15000,
+                    "test_cases": [{"location": "上海"}]},
+        ),
+        RegistryComponentDraft(
+            component_id="calculator-tool", component_type="tool", origin="system", name="安全计算",
+            config={"implementation_ref": "calculator", "description": "执行受限的基础算术运算，不解析代码。",
+                    "read_only": True, "confirmation_policy": "auto", "timeout_ms": 3000,
+                    "test_cases": [{"expression": "(12 + 8) * 3"}]},
+        ),
+        RegistryComponentDraft(
+            component_id="datetime-tool", component_type="tool", origin="system", name="日期时间",
+            config={"implementation_ref": "datetime", "description": "读取 Sophie 配置时区中的当前日期和时间。",
+                    "read_only": True, "confirmation_policy": "auto", "timeout_ms": 3000,
+                    "test_cases": [{}]},
+        ),
+        RegistryComponentDraft(
+            component_id="local-files-mcp", component_type="mcp", origin="system", name="本地文件",
+            config={"server_definition_id": "sophie-local-files", "description": "在明确授权目录内列出、读取文件或创建文件夹。",
+                    "root_path": "~/Documents/Sophie MCP", "desired_state": "ready",
+                    "enabled_tools": ["list_files", "read_text", "search_files", "file_info", "create_folder", "write_text"],
+                    "confirmation_policy": "confirm_writes", "timeout_ms": 10000,
+                    "test_cases": [{"tool": "list_files", "arguments": {"relative_path": "."}}]},
+        ),
+        RegistryComponentDraft(
+            component_id="git-readonly-mcp", component_type="mcp", origin="system", name="Git 仓库只读",
+            config={"server_definition_id": "sophie-git-readonly", "description": "查看明确授权 Git 仓库的状态、提交、分支与变更摘要，不修改仓库。",
+                    "root_path": ".", "desired_state": "ready",
+                    "enabled_tools": ["git_status", "git_log", "git_branches", "git_diff_summary"],
+                    "confirmation_policy": "auto", "timeout_ms": 10000,
+                    "test_cases": [{"tool": "git_status", "arguments": {}}]},
+        ),
+    )
+
+
 def build_code_default_snapshot() -> RegistrySnapshot:
     from AGI.registry.schemas import RegistryComponentDraft
     components = (
@@ -10,9 +92,7 @@ def build_code_default_snapshot() -> RegistrySnapshot:
         RegistryComponentDraft(component_id="model", component_type="model", origin="system", name="本地 Qwen", config={"asset_ref": "qwen3:8b"}),
         RegistryComponentDraft(component_id="provider", component_type="provider", origin="system", name="本地 Ollama", config={"asset_ref": "ollama"}),
         RegistryComponentDraft(component_id="router", component_type="router", origin="system", name="默认路由", config={"asset_ref": "sophie-router"}),
-        RegistryComponentDraft(component_id="tool", component_type="tool", origin="system", name="天气工具", config={"asset_ref": "weather"}),
-        RegistryComponentDraft(component_id="sophie-mcp", component_type="mcp", origin="system", name="Sophie 本地只读 MCP", config={"asset_ref": "sophie-local-readonly", "mode": "read_only", "allowed_tools": ["datetime", "weather", "news_research"]}),
-        RegistryComponentDraft(component_id="daily-ai-news", component_type="skill", origin="system", name="每日 AI 新闻", config={"input_schema": {"type": "object"}, "output_schema": {"type": "string"}, "steps": [{"component_type": "prompt", "component_id": "default-chat", "mode": "simulate"}]}),
+        *build_builtin_capability_drafts(),
         RegistryComponentDraft(component_id="trace", component_type="trace", origin="system", name="Trace 状态", config={"asset_ref": "message-metadata"}),
         RegistryComponentDraft(component_id="storage", component_type="storage", origin="system", name="Storage 状态", config={"asset_ref": "mysql"}),
     )

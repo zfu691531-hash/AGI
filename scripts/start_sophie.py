@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,8 @@ BACKEND_HEALTH_URL = "http://127.0.0.1:8020/sophie/health"
 FRONTEND_URL = "http://127.0.0.1:3020/"
 BACKEND_PORT = 8020
 FRONTEND_PORT = 3020
+LIVEKIT_HEALTH_URL = "http://127.0.0.1:7880/"
+VOICE_AGENT_HEALTH_URL = "http://127.0.0.1:8081/"
 
 
 class StartupError(RuntimeError):
@@ -142,6 +145,7 @@ class SophieLauncher:
         self.listener_workdirs = listener_workdirs
         self.sleep = sleep
         self.compose_file = self.root / "docker-compose.yml"
+        self.compose_project_name = self._resolve_compose_project_name()
 
     def preflight(self) -> None:
         self._require_local_assets()
@@ -151,7 +155,7 @@ class SophieLauncher:
         self._require_success([docker, "info"], "Docker Desktop 尚未运行")
         self._require_success([docker, "compose", "version"], "Docker Compose 不可用")
         self._require_success(
-            [docker, "compose", "-f", str(self.compose_file), "up", "-d", "mysql"],
+            self._compose_command(docker, "up", "-d", "mysql"),
             "MySQL 容器启动失败",
         )
 
@@ -163,16 +167,36 @@ class SophieLauncher:
             sleeper=self.sleep,
         )
 
-        try:
-            payload = self.get_json(OLLAMA_TAGS_URL)
-        except Exception as exc:
-            raise StartupError("Ollama 尚未运行。请先打开 Ollama App。") from exc
-        if not ollama_has_model(payload, "qwen3:8b"):
-            raise StartupError("缺少本地模型 qwen3:8b。请先运行：ollama pull qwen3:8b")
+        self._require_ollama_models()
+
+    def preflight_check(self) -> None:
+        """Verify existing dependencies without mutating Docker state."""
+        self._require_local_assets()
+        docker = self._require_command("docker")
+        self._require_command("ollama")
+        self._require_success([docker, "info"], "Docker Desktop 尚未运行")
+        self._require_success([docker, "compose", "version"], "Docker Compose 不可用")
+        if not self._mysql_is_healthy():
+            raise StartupError(
+                "MySQL 尚未就绪；--check 不会启动容器，请先运行 Sophie 启动器。"
+            )
+        self._require_ollama_models()
 
     def ensure_application_ready(self) -> list[OwnedProcess]:
         owned: list[OwnedProcess] = []
         try:
+            if not self._url_is_ready(LIVEKIT_HEALTH_URL):
+                livekit_server = self._require_command(
+                    "livekit-server",
+                    "缺少 LiveKit Server，请先安装本地实时语音服务。",
+                )
+                livekit = self.spawner(
+                    [livekit_server, "--dev", "--bind", "127.0.0.1"],
+                    self.root,
+                )
+                owned.append(livekit)
+                self._wait_for_url(LIVEKIT_HEALTH_URL, livekit, "LiveKit 实时通话服务")
+
             if not self._service_is_ready(
                 BACKEND_HEALTH_URL, BACKEND_PORT, self.root, "Sophie 后端"
             ):
@@ -199,6 +223,19 @@ class SophieLauncher:
                 )
 
             frontend_root = self.root / "AGI/frontend/react"
+            if not self._url_is_ready(VOICE_AGENT_HEALTH_URL):
+                voice_agent = self.spawner(
+                    [
+                        str(self.root / ".venv/bin/python"),
+                        "-m",
+                        "Sophie.voice.livekit_agent",
+                        "dev",
+                    ],
+                    self.root,
+                )
+                owned.append(voice_agent)
+                self._wait_for_url(VOICE_AGENT_HEALTH_URL, voice_agent, "Sophie 实时语音 Agent")
+
             if not self._service_is_ready(
                 FRONTEND_URL, FRONTEND_PORT, frontend_root, "Sophie 前端"
             ):
@@ -241,6 +278,10 @@ class SophieLauncher:
             "Sophie 前端",
         ):
             missing.append("前端 http://127.0.0.1:3020")
+        if not self._url_is_ready(LIVEKIT_HEALTH_URL):
+            missing.append("LiveKit http://127.0.0.1:7880")
+        if not self._url_is_ready(VOICE_AGENT_HEALTH_URL):
+            missing.append("实时语音 Agent http://127.0.0.1:8081")
         if missing:
             raise StartupError("尚未就绪：" + "、".join(missing))
 
@@ -273,6 +314,26 @@ class SophieLauncher:
             )
         raise StartupError(
             f"{description}端口 {port} 有响应，但无法确认其属于当前项目实例 {expected}。"
+        )
+
+    def _wait_for_url(
+        self,
+        url: str,
+        process: OwnedProcess,
+        description: str,
+    ) -> None:
+        def check() -> bool:
+            exit_code = process.poll()
+            if exit_code is not None:
+                raise StartupError(f"{description}启动进程提前退出，退出码 {exit_code}。")
+            return self._url_is_ready(url)
+
+        wait_until_ready(
+            check,
+            timeout_seconds=90,
+            interval_seconds=0.5,
+            description=description,
+            sleeper=self.sleep,
         )
 
     def _wait_for_service(
@@ -348,7 +409,7 @@ class SophieLauncher:
     def _mysql_is_healthy(self) -> bool:
         docker = self._require_command("docker")
         result = self.runner(
-            [docker, "compose", "-f", str(self.compose_file), "ps", "--format", "json", "mysql"],
+            self._compose_command(docker, "ps", "--format", "json", "mysql"),
             self.root,
         )
         if result.returncode != 0:
@@ -357,6 +418,43 @@ class SophieLauncher:
             if record.get("Service") == "mysql":
                 return record.get("State") == "running" and record.get("Health") == "healthy"
         return False
+
+    def _require_ollama_models(self) -> None:
+        try:
+            payload = self.get_json(OLLAMA_TAGS_URL)
+        except Exception as exc:
+            raise StartupError("Ollama 尚未运行。请先打开 Ollama App。") from exc
+        if not ollama_has_model(payload, "qwen3:8b"):
+            raise StartupError("缺少本地模型 qwen3:8b。请先运行：ollama pull qwen3:8b")
+        if not ollama_has_model(payload, "qwen3:1.7b"):
+            raise StartupError("缺少实时语音模型 qwen3:1.7b。请先运行：ollama pull qwen3:1.7b")
+
+    def _compose_command(self, docker: str, *args: str) -> list[str]:
+        return [
+            docker,
+            "compose",
+            "--project-name",
+            self.compose_project_name,
+            "-f",
+            str(self.compose_file),
+            *args,
+        ]
+
+    def _resolve_compose_project_name(self) -> str:
+        """Share the main checkout's Compose project from every Git worktree."""
+        repository_name = self.root.name
+        git_marker = self.root / ".git"
+        if git_marker.is_file():
+            try:
+                marker = git_marker.read_text(encoding="utf-8").strip()
+                if marker.startswith("gitdir:"):
+                    git_dir = Path(marker.split(":", 1)[1].strip()).resolve()
+                    if git_dir.parent.name == "worktrees" and len(git_dir.parents) >= 3:
+                        repository_name = git_dir.parents[2].name
+            except OSError:
+                pass
+        normalized = re.sub(r"[^a-z0-9_-]+", "-", repository_name.lower()).strip("-_")
+        return normalized or "sophie"
 
     @staticmethod
     def _parse_compose_records(output: str) -> list[dict]:
@@ -383,9 +481,13 @@ def run(
 ) -> list[OwnedProcess]:
     active_launcher = launcher or SophieLauncher()
     output("正在准备 Sophie 最小文字环境…")
-    active_launcher.preflight()
+    if check_only:
+        getattr(active_launcher, "preflight_check", active_launcher.preflight)()
+    else:
+        active_launcher.preflight()
     output("MySQL：就绪")
     output("Ollama qwen3:8b：就绪")
+    output("Ollama qwen3:1.7b 实时语音：就绪")
 
     if check_only:
         active_launcher.require_application_ready()
@@ -394,6 +496,7 @@ def run(
         owned = active_launcher.ensure_application_ready()
 
     output("Sophie 后端：就绪")
+    output("Sophie 实时语音：就绪")
     output("Sophie 前端：就绪")
     output(f"Sophie 页面：{FRONTEND_URL.rstrip('/')}")
     return owned

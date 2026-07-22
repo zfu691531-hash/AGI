@@ -9,6 +9,7 @@ export interface AgentPersonality {
 export interface AgentModelPolicy {
   route_preference: 'auto' | 'local' | 'cloud';
 }
+export interface AgentMemoryPolicy { enabled:boolean; suggestion_enabled:boolean; default_mode:'auto'|'quick'|'deep'; max_recall:number; }
 
 export type AgentActivationMode = 'sophie_decides' | 'explicit_only' | 'sophie_or_explicit';
 
@@ -27,6 +28,7 @@ export interface AgentDraft {
   personality: AgentPersonality;
   model_policy: AgentModelPolicy;
   activation_policy?: AgentActivationPolicy;
+  memory_policy?: AgentMemoryPolicy;
   prompt_version_ids: string[];
   skill_version_ids: string[];
   tool_version_ids?: string[];
@@ -56,6 +58,7 @@ export interface AgentTestResult {
   ok: boolean;
   errors: Array<Record<string, string>>;
   checked_component_versions: string[];
+  case_results?: Array<{ test_case: string; status: string; executed: boolean; verification: string; errors: string[] }>;
 }
 
 export interface AgentPublishResult {

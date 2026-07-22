@@ -32,4 +32,15 @@ describe('RunRecordDetailPage Agent trace', () => {
     expect(screen.queryByText('Agent Version ID')).not.toBeInTheDocument();
     expect(screen.queryByText('Agent 固定组件版本')).not.toBeInTheDocument();
   });
+  it('shows privacy-safe voice input diagnostics', async () => {
+    vi.mocked(getRunRecord).mockResolvedValue(record({ input: {
+      type: 'voice_transcript', recording_duration_ms: 1800, asr_provider: 'whisper.cpp',
+      asr_duration_ms: 240, refinement_status: 'success', was_edited: true,
+    } }));
+    render(<RunRecordDetailPage messageId="m1" onNavigate={vi.fn()} />);
+    expect(await screen.findByRole('heading', { name: '语音输入' })).toBeInTheDocument();
+    expect(screen.getByText('1.8 秒')).toBeInTheDocument();
+    expect(screen.getByText('whisper.cpp · 240 ms')).toBeInTheDocument();
+    expect(screen.getByText('已完成')).toBeInTheDocument();
+  });
 });

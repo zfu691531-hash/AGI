@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from AGI.models.db.knowledge import AGIKnowledgeChunk, AGIKnowledgeDocument, AGIKnowledgeIndexVersion, AGIKnowledgeIngestionJob
 from AGI.models.vdb.knowledge_vector import AGIKnowledgeVector
-from AGI.providers.embedding_provider import QwenEmbeddingProvider
+from AGI.providers.embedding_provider import configured_embedding_provider, embed_in_batches
 from Base.RicUtils.documentParser import extract_document_text
 from Sophie.knowledge.storage import LocalKnowledgeStorage
 
@@ -62,7 +62,7 @@ class StructureAwareChunker:
 class KnowledgeProcessor:
     def __init__(self, storage=None, embedding_provider=None, chunker=None, vector_model=AGIKnowledgeVector):
         self.storage = storage or LocalKnowledgeStorage()
-        self.embedding_provider = embedding_provider or QwenEmbeddingProvider()
+        self.embedding_provider = embedding_provider or configured_embedding_provider()
         self.chunker = chunker or StructureAwareChunker()
         self.vector_model = vector_model
 
@@ -80,7 +80,8 @@ class KnowledgeProcessor:
             if job:
                 job.update(status="running", attempt=job.attempt + 1, started_at=datetime.now(timezone.utc).replace(tzinfo=None))
             self._clear_target_version(document_id, target_index_version)
-            document.update(ingestion_status="running", ingestion_stage="parsing", progress=10, error_code=None, error_message=None)
+            document.clear_ingestion_error()
+            document.update(ingestion_status="running", ingestion_stage="parsing", progress=10)
             content = self.storage.read(document.storage_ref)
             parsed = self._parse_chunks(document.filename, content)
             text = "\n\n".join(item.content for item in parsed)
@@ -106,28 +107,27 @@ class KnowledgeProcessor:
                     raise RuntimeError("chunk_write_failed")
                 saved.append(row)
             document.update(ingestion_stage="embedding", progress=55)
-            embeddings = []
-            for index, chunk in enumerate(saved):
-                embedding = self.embedding_provider.embed(chunk.content)
-                if len(embedding) != 1024:
-                    raise RuntimeError("embedding_dimension_mismatch")
-                embeddings.append(embedding)
-                document.update(progress=55 + int(20 * (index + 1) / len(saved)))
+            embeddings = embed_in_batches(self.embedding_provider, [chunk.content for chunk in saved])
+            document.update(progress=75)
             document.update(ingestion_stage="indexing", progress=75)
-            for index, (chunk, embedding) in enumerate(zip(saved, embeddings)):
+            vector_rows = []
+            for chunk, embedding in zip(saved, embeddings):
                 current = AGIKnowledgeDocument.find_one_by(document_id=document_id)
                 if current is None or current.lifecycle_status != "active":
                     raise RuntimeError("document_not_active")
-                indexed = self.vector_model(
+                vector_rows.append(self.vector_model(
                     chunk_id=chunk.chunk_id, document_id=document.document_id,
                     knowledge_base_id=document.knowledge_base_id, user_id=document.user_id,
                     index_version=target_index_version, filename=document.filename,
                     page_number=chunk.page_number or 0, section_path=chunk.section_path or "",
                     content=chunk.content, embedding=embedding,
-                ).save()
-                if indexed is False or indexed is None:
+                ))
+            indexed = self.vector_model.batch_insert(vector_rows)
+            if not indexed or indexed.get("success") is False or indexed.get("insert_count") != len(vector_rows):
+                raise RuntimeError("vector_index_write_failed")
+            for index, chunk in enumerate(saved):
+                if not chunk.update(vector_status="synced"):
                     raise RuntimeError("vector_index_write_failed")
-                chunk.update(vector_status="synced")
                 document.update(progress=75 + int(15 * (index + 1) / len(saved)))
             current = AGIKnowledgeDocument.find_one_by(document_id=document_id)
             if current is None or current.lifecycle_status != "active":
@@ -136,6 +136,7 @@ class KnowledgeProcessor:
                 ingestion_status="ready", ingestion_stage="finalizing", progress=100,
                 active_index_version=target_index_version, char_count=len(text), chunk_count=len(saved),
             )
+            document.clear_ingestion_error()
             index_record.update(
                 status="active", chunk_count=len(saved),
                 activated_at=datetime.now(timezone.utc).replace(tzinfo=None),

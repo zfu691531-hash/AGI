@@ -6,9 +6,9 @@ import { ComponentDetailPage } from './ComponentDetailPage';
 import { getComponentInstance, getComponentType } from './catalog';
 import * as registryApi from './registryApi';
 
-vi.mock('./registryApi', () => ({ listRegistryComponents: vi.fn(), createRegistryComponent: vi.fn() }));
+vi.mock('./registryApi', () => ({ listRegistryComponents: vi.fn(), listRegistryVersions: vi.fn(), createRegistryComponent: vi.fn() }));
 
-beforeEach(() => { vi.mocked(registryApi.listRegistryComponents).mockResolvedValue([]); });
+beforeEach(() => { vi.mocked(registryApi.listRegistryComponents).mockResolvedValue([]); vi.mocked(registryApi.listRegistryVersions).mockResolvedValue([]); });
 
 describe('component collection pages', () => {
   it('shows the Prompt library as a Registry-backed collection', () => {
@@ -18,13 +18,12 @@ describe('component collection pages', () => {
     expect(screen.getByRole('heading', { name: getComponentType('prompt')!.collectionTitle })).toBeInTheDocument();
     expect(screen.getByText(getComponentInstance('prompt', 'default-chat')!.name)).toBeInTheDocument();
     expect(screen.getByText(getComponentInstance('prompt', 'chinese-writing')!.name)).toBeInTheDocument();
-    expect(screen.getByText('系统默认')).toBeInTheDocument();
-    expect(screen.getByText('用户创建')).toBeInTheDocument();
-    expect(screen.getByText('本地 Registry 已接入')).toBeInTheDocument();
-    expect(screen.getByText(/用户草稿可保存/)).toBeInTheDocument();
+    expect(screen.getAllByText('SOPHIE BUILT-IN').length).toBeGreaterThan(0);
+    expect(screen.getByText('MY COMPONENT')).toBeInTheDocument();
+    expect(screen.getByText(/可保存、测试、发布/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '新建 Prompt' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('link', { name: '查看 Sophie 默认对话' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '查看能力' })[0]);
     expect(onNavigate).toHaveBeenCalledWith('/components/prompt/default-chat');
   });
 
@@ -41,11 +40,10 @@ describe('component collection pages', () => {
   it('shows the Skill library title and scope, origin, status, and summary', () => {
     render(<ComponentCollectionPage componentType="skill" onNavigate={vi.fn()} />);
 
-    expect(screen.getByRole('heading', { name: '技能库' })).toBeInTheDocument();
-    expect(screen.getByText('每日 AI 新闻')).toBeInTheDocument();
-    expect(screen.getByText('系统默认')).toBeInTheDocument();
-    expect(screen.getByText('规划中')).toBeInTheDocument();
-    expect(screen.getByText('收集并整理每日 AI 动态的规划示例。')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '技能中心' })).toBeInTheDocument();
+    expect(screen.getByText('安全计算器')).toBeInTheDocument();
+    expect(screen.getByText('新闻检索')).toBeInTheDocument();
+    expect(screen.getAllByText('内置可用').length).toBeGreaterThan(0);
   });
 
   it('shows copied user drafts returned by the real Registry', async () => {
@@ -55,12 +53,14 @@ describe('component collection pages', () => {
     expect(screen.getByText('草稿')).toBeInTheDocument();
   });
 
-  it('keeps MCP disconnected without connection controls', () => {
+  it('shows the usable local-files MCP and its discovered tools', () => {
     render(<ComponentCollectionPage componentType="mcp" onNavigate={vi.fn()} />);
 
-    expect(screen.getByRole('heading', { name: 'MCP 连接规划' })).toBeInTheDocument();
-    expect(screen.getByText('尚未接入')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /连接|测试|发现工具/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'MCP 连接' })).toBeInTheDocument();
+    expect(screen.getByText('本地文件')).toBeInTheDocument();
+    expect(screen.getByText(/通过真实 MCP stdio/)).toBeInTheDocument();
+    expect(screen.getByText('Git 仓库只读')).toBeInTheDocument();
+    expect(screen.getByText('git_status')).toBeInTheDocument();
   });
 
   it('shows a real Registry collection for Model', () => {
@@ -72,7 +72,7 @@ describe('component collection pages', () => {
 
 describe('unified component details', () => {
   it('shows all required read-only information and future placements', () => {
-    render(<ComponentDetailPage componentType="skill" componentId="daily-ai-news" onNavigate={vi.fn()} />);
+    render(<ComponentDetailPage componentType="skill" componentId="calculator" onNavigate={vi.fn()} />);
 
     for (const label of ['它是什么', '能解决什么问题', '生活化例子', '修改会影响什么', '当前状态', '连接的组件', '结构化配置']) {
       expect(screen.getByText(label)).toBeInTheDocument();
@@ -89,15 +89,15 @@ describe('unified component details', () => {
     }
   });
 
-  it('explains the exact Runtime boundary for disconnected components', () => {
-    render(<ComponentDetailPage componentType="mcp" componentId="local-files" onNavigate={vi.fn()} />);
-    expect(screen.getByText('尚未接入 Runtime；当前只能阅读规划说明。')).toBeInTheDocument();
+  it('shows the exact runtime boundary for the connected MCP component', () => {
+    render(<ComponentDetailPage componentType="mcp" componentId="local-files-mcp" onNavigate={vi.fn()} />);
+    expect(screen.getByText('已接入（只读）')).toBeInTheDocument();
   });
 
   it.each([
     ['prompt', 'default-chat'],
-    ['skill', 'daily-ai-news'],
-    ['mcp', 'local-files'],
+    ['skill', 'calculator'],
+    ['mcp', 'local-files-mcp'],
   ])('returns collection-backed %s details to their catalog collection', (componentType, componentId) => {
     const onNavigate = vi.fn();
     render(<ComponentDetailPage componentType={componentType} componentId={componentId} onNavigate={onNavigate} />);
@@ -107,7 +107,7 @@ describe('unified component details', () => {
     expect(onNavigate).toHaveBeenCalledWith(`/components/${componentType}`);
   });
 
-  it.each(['model', 'router', 'tool'])('returns non-collection %s details to the component library', (componentType) => {
+  it.each(['model', 'router'])('returns non-collection %s details to the component library', (componentType) => {
     const onNavigate = vi.fn();
     render(<ComponentDetailPage componentType={componentType} componentId={componentType} onNavigate={onNavigate} />);
     const link = screen.getByRole('link', { name: '返回组件库' });

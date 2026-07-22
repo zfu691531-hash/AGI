@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 os.environ.setdefault("OPENAI_API_KEY", "test")
 
@@ -92,15 +93,63 @@ def test_creates_safe_blank_prompt_and_skill_user_drafts():
     assert prompt.json()["data"]["component_id"] != skill.json()["data"]["component_id"]
 
 
-def test_rejects_creating_observability_or_unknown_component_types():
+def test_rejects_observability_but_allows_supported_mcp_components():
     api = client()
     assert api.post("/agi/registry/components", json={"component_type": "trace", "name": "Trace"}).status_code == 422
-
-
-def test_creates_read_only_mcp_draft():
-    api = client()
-    response = api.post("/agi/registry/components", json={"component_type": "mcp", "name": "MCP"})
+    response = api.post("/agi/registry/components", json={"component_type": "mcp", "name": "本地文件"})
     assert response.status_code == 200
-    assert response.json()["data"]["config"] == {
-        "asset_ref": "sophie-local-readonly", "mode": "read_only", "allowed_tools": [],
-    }
+    assert response.json()["data"]["config"]["server_definition_id"] == "sophie-local-files"
+
+
+def test_creates_only_catalogued_tool_and_fixed_stdio_mcp_drafts():
+    api = client()
+    tool = api.post("/agi/registry/components", json={"component_type": "tool", "name": "天气"})
+    mcp = api.post("/agi/registry/components", json={"component_type": "mcp", "name": "本地文件"})
+
+    assert tool.status_code == 200
+    assert tool.json()["data"]["config"]["implementation_ref"] == "weather"
+    assert mcp.status_code == 200
+    assert mcp.json()["data"]["config"]["server_definition_id"] == "sophie-local-files"
+    assert "argv" not in mcp.json()["data"]["config"]
+    assert "command" not in mcp.json()["data"]["config"]
+
+
+def test_tool_publish_requires_a_test_of_the_exact_draft():
+    api = client()
+    created = api.post("/agi/registry/components", json={"component_type": "tool", "name": "天气"}).json()["data"]
+    component_id = created["component_id"]
+
+    assert api.post(f"/agi/registry/components/{component_id}/publish").status_code == 409
+    assert api.post(f"/agi/registry/components/{component_id}/test").json()["data"]["ok"] is True
+    assert api.post(f"/agi/registry/components/{component_id}/publish").status_code == 200
+
+    created["config"]["timeout_ms"] = 12000
+    assert api.put(f"/agi/registry/components/{component_id}/draft", json=created).status_code == 200
+    assert api.post(f"/agi/registry/components/{component_id}/publish").status_code == 409
+
+
+def test_mcp_connection_test_does_not_create_a_missing_root(tmp_path):
+    api = client()
+    created = api.post("/agi/registry/components", json={"component_type": "mcp", "name": "本地文件"}).json()["data"]
+    component_id = created["component_id"]
+    missing_root = tmp_path / "must-not-be-created"
+    created["config"]["root_path"] = str(missing_root)
+    assert api.put(f"/agi/registry/components/{component_id}/draft", json=created).status_code == 200
+
+    tested = api.post(f"/agi/registry/components/{component_id}/test").json()["data"]
+
+    assert tested["ok"] is False
+    assert tested["errors"][0]["code"] == "mcp_root_not_found"
+    assert not Path(missing_root).exists()
+
+
+def test_default_builtin_ensure_is_read_safe():
+    snapshot = RegistrySnapshot(snapshot_id="code-default", components=())
+    store = InMemoryRegistryStore(snapshot)
+    service = RegistryService(store, RegistryRuntime(snapshot))
+
+    service.ensure_builtin_capabilities()
+
+    assert store.drafts == {}
+    assert store.versions == {}
+    assert store.test_runs == {}

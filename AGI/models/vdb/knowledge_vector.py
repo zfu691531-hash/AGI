@@ -38,5 +38,6 @@ class AGIKnowledgeVector(BaseVDBModel):
             limit=limit,
             filter_expr=filter_expr,
             weights=[0.65, 0.35],
+            consistency_level="Session",
             output_fields=["chunk_id", "document_id", "knowledge_base_id", "index_version", "filename", "page_number", "section_path", "content"],
         )

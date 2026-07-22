@@ -1,4 +1,5 @@
 import type { SophieRoute } from '../navigation/sophieRoute';
+import { MemoryBrainPage } from '../memory/MemoryBrainPage';
 import { AgentCenterPage } from './AgentCenterPage';
 import { AgentGuidePage } from './AgentGuidePage';
 import { ComponentCollectionPage } from './ComponentCollectionPage';
@@ -18,9 +19,10 @@ export function AgentWorkspace({ route, onNavigate }: {
   if (route.kind === 'agent-recipe') return <AgentRecipePage agentId={route.agentId} onNavigate={onNavigate} />;
   if (route.kind === 'agent-recipe-history') return <AgentRecipeHistoryPage agentId={route.agentId} onNavigate={onNavigate} />;
   if (route.kind === 'component-home') return <ComponentLibraryPage onNavigate={onNavigate} />;
+  if (route.kind === 'agent-memory') return <MemoryBrainPage agentId={route.agentId} onNavigate={onNavigate} />;
   if (route.kind === 'component-collection') return <ComponentCollectionPage componentType={route.componentType} onNavigate={onNavigate} />;
   if (route.kind === 'component-history') return <RegistryHistoryPage componentType={route.componentType} componentId={route.componentId} onNavigate={onNavigate} />;
-  const registryTypes = new Set(['prompt', 'model', 'provider', 'router', 'tool', 'skill', 'trace', 'storage']);
+  const registryTypes = new Set(['prompt', 'model', 'provider', 'router', 'tool', 'skill', 'mcp', 'trace', 'storage']);
   if (route.kind === 'component-detail' && registryTypes.has(route.componentType)) return <RegistryComponentPage componentType={route.componentType} componentId={route.componentId} onNavigate={onNavigate} />;
   if (route.kind === 'component-detail') return <ComponentDetailPage componentType={route.componentType} componentId={route.componentId} onNavigate={onNavigate} />;
   return <AgentCenterPage onNavigate={onNavigate} />;

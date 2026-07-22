@@ -13,7 +13,7 @@ from AGI.db import init_agi_tables, register_agi_connection
 from AGI.models.vdb import AGIMemoryVector
 from AGI.stores.redis_short_memory import RedisShortMemoryStore
 from AGI.registry.runtime import load_current_nonfatal, registry_runtime
-from AGI.registry.service import MySQLRegistryStore
+from AGI.registry.service import MySQLRegistryStore, RegistryService
 from AGI.agents.runtime import agent_runtime
 from AGI.agents.service import MySQLAgentStore
 from Base.Api.authApi import register_auth_router
@@ -71,6 +71,12 @@ def _check_milvus_collection(timeout_seconds: float) -> None:
 async def lifespan(app: FastAPI):
     register_agi_connection()
     init_agi_tables()
+    registry_service = RegistryService(MySQLRegistryStore(), registry_runtime)
+    try:
+        registry_service.ensure_initial_drafts()
+        registry_service.ensure_builtin_capabilities(publish=True)
+    except Exception as exc:
+        logger.warning("Sophie Registry bootstrap unavailable; existing snapshot will be used: %s", exc)
     if not load_current_nonfatal(registry_runtime, MySQLRegistryStore()):
         logger.warning("Sophie Registry unavailable; using code-default runtime snapshot")
     try:

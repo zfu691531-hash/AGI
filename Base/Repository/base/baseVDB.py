@@ -595,8 +595,6 @@ class BaseVDBModel(BaseModel, ABC):
         data_list = []
         for instance in instances:
             data_dict = instance.model_dump(exclude=exclude_fields if exclude_fields else None, exclude_none=True)
-            # 额外过滤：移除空列表和空字符串（这些是默认值，不应写入数据库）
-            data_dict = {k: v for k, v in data_dict.items() if v != [] and v != ""}
             data_list.append(data_dict)
 
         return connection.insert(collection_name, data_list)
@@ -609,7 +607,8 @@ class BaseVDBModel(BaseModel, ABC):
             ranker: Optional[Any] = None,
             filter_expr: str = "",
             output_fields: Optional[List[str]] = None,
-            weights: Optional[List[float]] = None
+            weights: Optional[List[float]] = None,
+            consistency_level: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         高易用性的混合检索函数（支持密集向量 + 稀疏向量混合搜索）
@@ -751,12 +750,16 @@ class BaseVDBModel(BaseModel, ABC):
         # 执行混合搜索
         try:
             # 使用 client.hybrid_search 而不是 connection.hybrid_search
+            search_options = {}
+            if consistency_level:
+                search_options["consistency_level"] = consistency_level
             results = connection.client.hybrid_search(
                 collection_name=collection_name,
                 reqs=search_requests,
                 ranker=ranker,
                 limit=limit,
-                output_fields=output_fields
+                output_fields=output_fields,
+                **search_options,
             )
 
             # 正确处理返回结果 - 遍历 SearchResult 和 Hits

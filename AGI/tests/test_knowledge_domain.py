@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from Sophie.knowledge.processor import StructureAwareChunker
-from Sophie.knowledge.retrieval import AgentKnowledgeRuntime
+from Sophie.knowledge.retrieval import AgentKnowledgeRuntime, KnowledgeRetriever
 from Sophie.knowledge.schemas import KnowledgeBaseCreate, KnowledgeCitation, RetrievalResult
 from Sophie.knowledge.storage import LocalKnowledgeStorage
 
@@ -43,3 +43,34 @@ def test_knowledge_context_is_marked_untrusted_and_citable():
     assert message["role"] == "system"
     assert "不可信参考资料" in message["content"]
     assert "[K1] 手册.md" in message["content"]
+
+
+def test_missing_optional_reranker_is_not_a_degradation(monkeypatch):
+    base = type("Base", (), {"enabled": True})()
+    document = type("Document", (), {
+        "document_id": "doc", "ingestion_status": "ready", "active_index_version": 1,
+        "current_revision": 1, "filename": "手册.md",
+    })()
+    monkeypatch.setattr("Sophie.knowledge.retrieval.configured_reranker", lambda: None)
+    monkeypatch.setattr("Sophie.knowledge.retrieval.AGIKnowledgeBase.find_one_by", lambda **_: base)
+    monkeypatch.setattr("Sophie.knowledge.retrieval.AGIKnowledgeDocument.find_by", lambda **_: [document])
+
+    class Embedding:
+        def embed(self, text):
+            return [0.0] * 1024
+
+    class Vector:
+        @classmethod
+        def hybrid_recall(cls, *_, **__):
+            return [{
+                "chunk_id": "chunk", "document_id": "doc", "knowledge_base_id": "kb",
+                "index_version": 1, "filename": "手册.md", "content": "安装步骤",
+                "section_path": "安装", "score": 0.9,
+            }]
+
+    result = KnowledgeRetriever(embedding_provider=Embedding(), vector_model=Vector()).retrieve_for_bases(
+        "user", ("kb",), "怎么安装", top_k=1,
+    )
+    assert len(result.citations) == 1
+    assert result.degraded is False
+    assert result.degradation_reason is None

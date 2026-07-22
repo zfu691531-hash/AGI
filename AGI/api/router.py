@@ -1,9 +1,11 @@
 import logging
 import base64
 from typing import Literal
+import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from AGI.api.dependencies import get_sophie_local_user_id
 from AGI.api.agent_router import router as agent_router
@@ -11,6 +13,7 @@ from AGI.api.voice_router import router as voice_router
 from AGI.api.registry_router import router as registry_router
 from AGI.api.registry_assistant_router import router as registry_assistant_router
 from AGI.api.knowledge_router import router as knowledge_router
+from AGI.api.memory_router import router as cognitive_memory_router
 from AGI.config import agi_settings
 from AGI.models.db.drawing import AGIDrawingOutput
 from AGI.models.db.message import AGIMessage
@@ -34,7 +37,11 @@ from AGI.services.note_service import AGINoteService
 from AGI.services.session_service import AGISessionService
 from AGI.services.task_service import AGITaskService, TaskTransitionError
 from AGI.services.run_record_service import RunRecordService
+from AGI.services.tool_gateway import tool_gateway
+from AGI.registry.runtime import registry_runtime
 from AGI.services.vector_service import AGIVectorService
+from AGI.services.voice_input_service import VoiceInputError
+from AGI.services.request_control_service import request_control_service
 from AGI.skills.defaults import build_default_skill_registry
 
 router = APIRouter(prefix="/agi", tags=["Sophie Compatibility"])
@@ -43,8 +50,13 @@ router.include_router(agent_router)
 router.include_router(registry_router)
 router.include_router(registry_assistant_router)
 router.include_router(knowledge_router)
+router.include_router(cognitive_memory_router)
 logger = logging.getLogger(__name__)
 AI_UNAVAILABLE_DETAIL = "AI service is unavailable. Check provider configuration or try again later."
+
+
+class ToolConfirmationDecision(BaseModel):
+    allow: bool
 
 
 @router.get("/health")
@@ -238,10 +250,37 @@ def get_run(message_uuid: str, user_id: str = Depends(get_sophie_local_user_id))
     return {"data": record}
 
 
+@router.get("/tool-confirmations")
+def pending_tool_confirmations(session_uuid: str | None = None, user_id: str = Depends(get_sophie_local_user_id)):
+    return {"data": [{"confirmation_id": item.confirmation_id, "session_uuid": item.session_uuid,
+                       "message_uuid": item.message_uuid, "summary": item.summary, "tool_name": item.tool_name,
+                       "status": "pending"} for item in tool_gateway.list_pending(user_id, session_uuid)]}
+
+
+@router.post("/tool-confirmations/{confirmation_id}/resolve")
+def resolve_tool_confirmation(confirmation_id: str, decision: ToolConfirmationDecision,
+                              user_id: str = Depends(get_sophie_local_user_id)):
+    try:
+        pending, result = tool_gateway.resolve(confirmation_id, user_id, decision.allow, registry_runtime.pin_request())
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    runtime = {"route": result.route, "provider": result.provider, "model": None, "sources": result.sources,
+               "steps": result.skill_runs, "registry": pending.registry_trace, **pending.agent_trace,
+               "tool_confirmation": {"confirmation_id": confirmation_id, "summary": pending.summary,
+                                     "status": "approved" if decision.allow else "denied"}}
+    row = AGIMessage.find_one_by(message_uuid=pending.message_uuid, user_id=user_id)
+    if row:
+        row.update(content=result.answer, status="success", metadata_json=json.dumps(runtime, ensure_ascii=False))
+    return {"data": {"message_uuid": pending.message_uuid, "session_uuid": pending.session_uuid,
+                      "answer": result.answer, "runtime": runtime}}
+
+
 @router.post("/chat")
 def chat(req: ChatRequest, user_id: str = Depends(get_sophie_local_user_id)):
     try:
         return {"data": AGIChatService().chat(user_id=user_id, req=req)}
+    except VoiceInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
         if str(exc) in ("agent_not_published", "component_version_missing"):
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -256,6 +295,11 @@ def chat(req: ChatRequest, user_id: str = Depends(get_sophie_local_user_id)):
 def stream_chat(req: ChatRequest, user_id: str = Depends(get_sophie_local_user_id)):
     generator = AGIChatService().stream_chat(user_id=user_id, req=req)
     return StreamingResponse(generator, media_type="text/event-stream")
+
+
+@router.post("/requests/{request_id}/cancel")
+def cancel_request(request_id: str, user_id: str = Depends(get_sophie_local_user_id)):
+    return {"data": request_control_service.cancel(request_id)}
 
 
 @router.post("/drawings")

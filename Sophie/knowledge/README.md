@@ -30,8 +30,14 @@
 ## 检索配置
 
 - 默认召回为 Milvus dense + BM25 sparse hybrid，向量不可用或尚不可见时降级为数据库 lexical recall。
-- Cross-encoder 是可插拔阶段。设置 `SOPHIE_RAG_RERANKER_MODEL` 后使用 `FlagEmbedding.FlagReranker` 加载指定 BGE reranker；未配置时使用确定性轻量重排并在 trace 中标记 `reranker_not_configured`。
-- 当前 Embedding 复用项目已有的 1024 维 provider 契约。BGE embedding/reranker 的具体 ModelScope 模型、精度、延迟和内存占用应在目标 Mac 上基准测试后再设为默认，避免安装时隐式下载大模型。
+- Cross-encoder 是可插拔阶段。设置 `SOPHIE_RAG_RERANKER_MODEL` 后使用 `FlagEmbedding.FlagReranker` 加载指定 BGE reranker；未配置属于正常的确定性轻量重排，不标记为检索降级。
+- Embedding 保持 1024 维 provider 契约。默认继续使用项目 Qwen provider；设置 `SOPHIE_RAG_EMBEDDING_PROVIDER=ollama` 与 `SOPHIE_RAG_EMBEDDING_MODEL=bge-m3` 可切换到本地 BGE-M3。`SOPHIE_RAG_OLLAMA_URL`、`SOPHIE_RAG_EMBEDDING_BATCH_SIZE` 和 `SOPHIE_RAG_EMBEDDING_TIMEOUT_SECONDS` 可调整服务地址、批大小和超时。
+- Embedding 与 Milvus 写入使用批处理；不可变索引版本写完后原子切换 active version，知识库混合检索使用 Session consistency，保证当前 Sophie Runtime 立即读取自己的写入，同时不让同步 flush 阻塞摄取任务。
+
+## 检索评测
+
+- `AGI/tests/fixtures/rag_eval_zh.jsonl` 提供首批 40 条中文问法，覆盖 20 类企业知识场景，后续应持续加入真实匿名问题。
+- `Sophie.knowledge.evaluation.evaluate_retriever` 统一输出 Top1、Recall@K、MRR、P50/P95 延迟和降级率，可对 Qwen、BGE-M3 与可选 reranker 使用同一数据集进行 A/B 对比。
 
 ## API
 

@@ -172,9 +172,9 @@ class KnowledgeService:
         row = self._require_document(user_id, knowledge_base_id, document_id)
         jobs = AGIKnowledgeIngestionJob.find_by(document_id=document_id, order_by="target_index_version", order="DESC", limit=1)
         target = (jobs[0].target_index_version if jobs else (row.active_index_version or 0)) + 1
+        row.clear_ingestion_error()
         if not row.update(
             ingestion_status="queued", ingestion_stage="uploaded", progress=0,
-            error_code=None, error_message=None,
         ):
             raise RuntimeError("knowledge_document_retry_failed")
         if AGIKnowledgeIngestionJob(document_id=document_id, target_index_version=target).save() < 0:

@@ -29,6 +29,12 @@ function mergeRuntime(answer: ChatAnswer, payload: Record<string, any>): AnswerR
     steps: payload.skill_runs ?? payload.steps ?? current.steps,
     desktop_action: payload.desktop_action ?? current.desktop_action,
     context: payload.context ?? current.context,
+    tool_confirmation: payload.tool_confirmation ?? current.tool_confirmation,
+    memory: payload.memory ?? current.memory,
+    memory_proposal: payload.memory_proposal ?? current.memory_proposal,
+    memory_activity: payload.memory_activity ?? current.memory_activity,
+    input: payload.input ?? current.input,
+    voice_reply: payload.voice_reply ?? current.voice_reply,
   };
 }
 
@@ -43,7 +49,7 @@ export function applyStreamEvent(answer: ChatAnswer, event: string, payload: Rec
     const error = payload.message || '请求失败';
     return { ...answer, content: answer.content || error, error, runtime: { ...runtime, route: payload.route || runtime.route || 'failed' }, loading: false, status: 'failed' };
   }
-  if (event === 'message_start' || event === 'route') return { ...answer, runtime };
+  if (event === 'message_start' || event === 'route' || event === 'tool_confirmation_required' || event === 'tool_started' || event === 'tool_result') return { ...answer, runtime };
   return answer;
 }
 

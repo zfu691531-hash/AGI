@@ -1,6 +1,6 @@
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 
 class SessionCreateRequest(BaseModel):
@@ -10,7 +10,11 @@ class SessionCreateRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1)
+    input_type: Literal["text", "voice_transcript", "realtime_voice"] = "text"
+    voice_input_id: Optional[str] = Field(None, max_length=64)
+    client_request_id: Optional[str] = Field(None, max_length=64)
     agent_id: Optional[str] = Field(None, max_length=100)
+    memory_mode: Literal["auto", "quick", "deep"] = "auto"
     session_uuid: Optional[str] = None
     model_type: str = "qwen"
     model_name: Optional[str] = None
@@ -22,6 +26,13 @@ class ChatRequest(BaseModel):
     latitude: Optional[float] = Field(None, ge=-90, le=90)
     longitude: Optional[float] = Field(None, ge=-180, le=180)
     location_denied: bool = False
+    _resolved_input_trace: Optional[Dict[str, Any]] = PrivateAttr(default=None)
+
+    @model_validator(mode="after")
+    def validate_input_source(self):
+        if self.input_type == "voice_transcript" and not self.voice_input_id:
+            raise ValueError("voice_input_id is required for voice_transcript")
+        return self
 
 
 class DrawingRequest(BaseModel):
