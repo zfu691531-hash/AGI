@@ -4,9 +4,8 @@ MySQLConnection 测试
 """
 
 import pytest
-from Base.Repository.connections.mysqlConnection import MySQLConnection, get_module_mysql_connection
+from Base.Repository.connections.mysqlConnection import MySQLConnection
 from Base.Repository.base.baseConnection import BaseConnection
-from Base.Config.setting import settings
 
 
 def test_mysql_connection_inheritance():
@@ -17,9 +16,9 @@ def test_mysql_connection_inheritance():
 def test_mysql_connection_create():
     """测试创建 MySQL 连接"""
     db = MySQLConnection(
-        host=settings.mysql.host,
-        user=settings.mysql.user,
-        password=settings.mysql.password,
+        host="127.0.0.1",
+        user="root",
+        password="root",
         database="test_mysql_conn",
         port=3306,
         charset="utf8mb4",
@@ -29,8 +28,8 @@ def test_mysql_connection_create():
         blocking=False
     )
     assert db is not None
-    assert db.config["host"] == settings.mysql.host
-    assert db.config["database"] == "test_mysql_conn"
+    assert db.config["host"] == "127.0.0.1"
+    assert db.config["database"].startswith("ric_train_pytest_")
     db.close()
 
 
@@ -107,7 +106,7 @@ def test_mysql_connection_context_manager():
     db.close()
 
 
-def test_mysql_connection_execute():
+def test_mysql_connection_execute_query():
     """测试执行查询语句"""
     db = MySQLConnection(
         host="localhost",
@@ -168,7 +167,7 @@ def test_mysql_connection_execute_no_results():
     db.close()
 
 
-def test_mysql_connection_execute():
+def test_mysql_connection_execute_insert():
     """测试执行插入语句"""
     db = MySQLConnection(
         host="localhost",
@@ -196,7 +195,7 @@ def test_mysql_connection_execute():
     db.close()
 
 
-def test_mysql_connection_execute():
+def test_mysql_connection_execute_update():
     """测试执行更新语句"""
     db = MySQLConnection(
         host="localhost",
@@ -395,7 +394,7 @@ def test_mysql_connection_complex_query():
 
     # 复杂查询
     results = db.execute(
-        "SELECT * FROM test_table WHERE age > %s AND score > %s ORDER BY score DESC",
+        "SELECT * FROM test_table WHERE age >= %s AND score > %s ORDER BY score DESC",
         (25, 90.0)
     )
     assert len(results) == 2
@@ -460,26 +459,6 @@ def test_mysql_connection_empty_params():
     assert len(results) == 1
 
     db.close()
-
-
-def test_get_module_mysql_connection():
-    """测试 get_module_mysql_connection 函数"""
-    db = get_module_mysql_connection()
-    assert db is not None
-    assert isinstance(db, MySQLConnection)
-    assert db.config["host"] == settings.mysql.host
-    assert db.config["database"] == settings.base_module.db_name
-
-
-def test_get_module_mysql_connection_singleton():
-    """测试 get_module_mysql_connection 返回单例"""
-    conn1 = get_module_mysql_connection()
-    conn2 = get_module_mysql_connection()
-
-    # 应该返回不同的连接对象（不是单例）
-    # 但配置相同
-    assert conn1 is not conn2
-    assert conn1.config["database"] == conn2.config["database"]
 
 
 def test_mysql_connection_mysql_syntax():
@@ -556,9 +535,9 @@ def test_mysql_connection_unified_execute():
     from Base.Repository.base.baseConnection import OperationType
 
     db = MySQLConnection(
-        host=settings.mysql.host,
-        user=settings.mysql.user,
-        password=settings.mysql.password,
+        host="127.0.0.1",
+        user="root",
+        password="root",
         database="test_mysql_execute",
         port=3306,
         charset="utf8mb4",

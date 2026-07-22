@@ -78,6 +78,9 @@ def test_auto_create_table(user_model):
 
 def test_table_exists(user_model):
     """测试检查表是否存在"""
+    assert user_model.table_exists() is False
+
+    user_model(name="Alice", email="table-exists@example.com").save()
     assert user_model.table_exists() is True
 
     class NonExistent(BaseDBModel):
@@ -194,8 +197,8 @@ def test_count(user_model):
     """测试统计数量"""
     assert user_model.count() == 0
 
-    for _ in range(3):
-        user_model(name="Test", email="test@example.com").save()
+    for index in range(3):
+        user_model(name="Test", email=f"test-{index}@example.com").save()
 
     assert user_model.count() == 3
 

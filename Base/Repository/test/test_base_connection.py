@@ -51,6 +51,9 @@ def test_base_connection_config_initialization():
         def _get_raw_connection(self):
             return None
 
+        def get_connection_url(self):
+            return "test://test-db"
+
     conn = TestConnection(
         host="test-host",
         user="test-user",
@@ -90,6 +93,9 @@ def test_base_connection_default_config():
 
         def _get_raw_connection(self):
             return None
+
+        def get_connection_url(self):
+            return "test://test-db"
 
     conn = TestConnection(
         host="localhost",
@@ -202,6 +208,9 @@ def test_base_connection_detect_operation_type():
         def _get_raw_connection(self):
             pass
 
+        def get_connection_url(self):
+            return "test://test-db"
+
     conn = TestConnection(
         host="localhost",
         user="root",
@@ -282,6 +291,9 @@ def test_base_connection_detect_operation_type():
 
         def _get_raw_connection(self):
             pass
+
+        def get_connection_url(self):
+            return "test://test-db"
 
     conn = TestConnection(
         host="localhost",

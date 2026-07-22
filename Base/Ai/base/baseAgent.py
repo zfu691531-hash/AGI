@@ -278,6 +278,7 @@ class BaseAgent(ABC):
 
         try:
             messages = self._build_messages(user_input)
+            self.memory.add_message(UserMessages(prompt=user_input))
             logger.info(f"Agent [{self.name}] 开始执行, 范式: {self.paradigm}")
 
             output = self._run_loop(messages, **kwargs)
@@ -311,6 +312,7 @@ class BaseAgent(ABC):
 
         try:
             messages = self._build_messages(user_input)
+            self.memory.add_message(UserMessages(prompt=user_input))
             logger.info(f"Agent [{self.name}] 异步开始执行, 范式: {self.paradigm}")
 
             output = await self._arun_loop(messages, **kwargs)

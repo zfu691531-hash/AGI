@@ -241,3 +241,9 @@ def test_connection_manager_is_singleton_class():
 
     conn.close()
     ConnectionManager.close_all()
+
+
+def test_sqlite_connection_url():
+    """SQLite 实现提供 BaseConnection 要求的 SQLAlchemy URL。"""
+    assert SQLiteConnection(database=":memory:").get_connection_url() == "sqlite:///:memory:"
+    assert SQLiteConnection(database="relative.db").get_connection_url() == "sqlite:///relative.db"

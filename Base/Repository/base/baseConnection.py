@@ -228,6 +228,36 @@ class BaseConnection(ABC):
         finally:
             conn.close()
 
+    def execute_query(
+            self,
+            sql: str,
+            params: Optional[tuple] = None,
+    ) -> List[Dict[str, Any]]:
+        """Execute a query through the unified executor.
+
+        This method is retained for callers written before :meth:`execute`
+        became the canonical API.
+        """
+        return self.execute(sql, params, OperationType.QUERY)
+
+    def execute_update(
+            self,
+            sql: str,
+            params: Optional[tuple] = None,
+            commit: bool = True,
+    ) -> int:
+        """Execute an update through the unified executor."""
+        return self.execute(sql, params, OperationType.UPDATE, commit)
+
+    def execute_insert(
+            self,
+            sql: str,
+            params: Optional[tuple] = None,
+            commit: bool = True,
+    ) -> int:
+        """Execute an insert through the unified executor."""
+        return self.execute(sql, params, OperationType.INSERT, commit)
+
     def _log_sql_execution(self, sql: str, params: Optional[tuple], operation_type: str):
         """
         记录 SQL 执行日志

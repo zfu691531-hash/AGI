@@ -76,6 +76,10 @@ class SQLiteConnection(BaseConnection):
             check_same_thread=False,  # 允许多线程访问
         )
 
+    def get_connection_url(self) -> str:
+        """Return this SQLite database as a SQLAlchemy-compatible URL."""
+        return f"sqlite:///{self.config['database']}"
+
     # ======================
     # 覆盖父类方法以适配 SQLite
     # ======================
