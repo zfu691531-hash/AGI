@@ -27,6 +27,8 @@ from Sophie.desktop.contracts import ProcessingRoute, RouteDecision
 from Sophie.context.assembler import SophieContextAssembler
 from Sophie.context.schemas import ContextPack
 from Sophie.security.local_gate import LocalSafetyGate
+from Sophie.agent.runtime import SophieAgentLoop
+from Sophie.mcp.gateway import LocalMCPGateway
 
 logger = logging.getLogger(__name__)
 AI_UNAVAILABLE_MESSAGE = "抱歉，AI 服务暂时不可用，请检查模型密钥或稍后重试。"
@@ -41,6 +43,7 @@ class AGIChatService:
         self.skill_registry = build_default_skill_registry()
         self.skill_router = SkillRouter(self.skill_registry)
         self.skill_executor = SkillExecutor(self.skill_registry)
+        self.agent_loop = SophieAgentLoop(LocalMCPGateway(self.skill_registry, self.skill_executor))
         self.context_assembler = SophieContextAssembler()
         self.registry_snapshot = registry_runtime.pin_request()
         self.registry_trace = self._registry_trace(self.registry_snapshot)
@@ -70,13 +73,15 @@ class AGIChatService:
                 started=started,
             )
 
-        skill_results = self._execute_skills(
+        agent_run = self._execute_skills(
             user_id,
             session.session_uuid,
             user_message.message_uuid,
             req,
             is_online_search=decision.requires_online,
         )
+        skill_results = list(agent_run.results)
+        agent_trace = agent_run.trace
         sources = self._collect_sources(skill_results)
         context_pack = self.context_assembler.assemble(
             user_id=user_id,
@@ -151,6 +156,7 @@ class AGIChatService:
                     "desktop_action": None,
                     "registry": self.registry_trace,
                     "context": context_pack.trace_dict(),
+                    "agent": agent_trace,
                     "timing": self._provider_timing(chat_provider),
                 },
             )
@@ -172,6 +178,7 @@ class AGIChatService:
                 "model": chat_provider.model_name,
                 "registry": self.registry_trace,
                 "context": context_pack.trace_dict(),
+                "agent": agent_trace,
                 "timing": self._provider_timing(chat_provider),
                 "duration_ms": duration_ms,
             }
@@ -194,6 +201,7 @@ class AGIChatService:
                     "steps": [result.to_dict() for result in skill_results],
                     "registry": self.registry_trace,
                     "context": context_pack.trace_dict(),
+                    "agent": agent_trace,
                     "timing": self._provider_timing(chat_provider),
                     "error": {"type": type(exc).__name__, "message": str(exc)[:500]},
                 },
@@ -239,13 +247,15 @@ class AGIChatService:
             )
             return
 
-        skill_results = self._execute_skills(
+        agent_run = self._execute_skills(
             user_id,
             session.session_uuid,
             user_message.message_uuid,
             req,
             is_online_search=decision.requires_online,
         )
+        skill_results = list(agent_run.results)
+        agent_trace = agent_run.trace
         sources = self._collect_sources(skill_results)
         context_pack = self.context_assembler.assemble(
             user_id=user_id,
@@ -294,6 +304,7 @@ class AGIChatService:
                 "provider": self._provider_name(chat_provider),
                 "model": chat_provider.model_name,
                 "context": context_pack.trace_dict(),
+                "agent": agent_trace,
             },
         )
         answer_parts = []
@@ -355,6 +366,7 @@ class AGIChatService:
                     "desktop_action": None,
                     "registry": self.registry_trace,
                     "context": context_pack.trace_dict(),
+                    "agent": agent_trace,
                     "timing": self._provider_timing(chat_provider),
                 },
             )
@@ -372,6 +384,7 @@ class AGIChatService:
                 "duration_ms": duration_ms,
                 "registry": self.registry_trace,
                 "context": context_pack.trace_dict(),
+                "agent": agent_trace,
                 "timing": self._provider_timing(chat_provider),
             })
         except Exception as exc:
@@ -395,6 +408,7 @@ class AGIChatService:
                     "steps": [result.to_dict() for result in skill_results],
                     "registry": self.registry_trace,
                     "context": context_pack.trace_dict(),
+                    "agent": agent_trace,
                     "timing": self._provider_timing(chat_provider),
                     "error": {"type": type(exc).__name__, "message": str(exc)[:500]},
                 },
@@ -743,7 +757,7 @@ class AGIChatService:
             is_online_search=is_online_search,
         )
         skill_names = self.skill_router.route(req.message, context=context)
-        return self.skill_executor.execute(skill_names, context)
+        return self.agent_loop.run(context, skill_names)
 
     @staticmethod
     def _collect_sources(skill_results) -> list[dict]:

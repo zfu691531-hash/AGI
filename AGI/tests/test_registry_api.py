@@ -95,4 +95,12 @@ def test_creates_safe_blank_prompt_and_skill_user_drafts():
 def test_rejects_creating_observability_or_unknown_component_types():
     api = client()
     assert api.post("/agi/registry/components", json={"component_type": "trace", "name": "Trace"}).status_code == 422
-    assert api.post("/agi/registry/components", json={"component_type": "mcp", "name": "MCP"}).status_code == 422
+
+
+def test_creates_read_only_mcp_draft():
+    api = client()
+    response = api.post("/agi/registry/components", json={"component_type": "mcp", "name": "MCP"})
+    assert response.status_code == 200
+    assert response.json()["data"]["config"] == {
+        "asset_ref": "sophie-local-readonly", "mode": "read_only", "allowed_tools": [],
+    }

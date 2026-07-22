@@ -130,6 +130,7 @@ class RegistryService:
         templates = {
             "prompt": {"content": "", "scope": {"route": "chat"}},
             "skill": {"input_schema": {"type": "object"}, "output_schema": {"type": "object"}, "steps": [], "failure_policy": "stop", "test_cases": []},
+            "mcp": {"asset_ref": "sophie-local-readonly", "mode": "read_only", "allowed_tools": []},
         }
         if component_type not in templates:
             raise ValueError("component_type_not_creatable")

@@ -172,7 +172,7 @@ docs/
 *.pb
 
 # 深度学习相关缓存
-runs/
+/runs/
 logs/
 tfevents*
 

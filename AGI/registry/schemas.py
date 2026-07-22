@@ -3,7 +3,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
-RegistryComponentType = Literal["prompt", "model", "provider", "router", "tool", "skill", "trace", "storage"]
+RegistryComponentType = Literal["prompt", "model", "provider", "router", "tool", "skill", "mcp", "trace", "storage"]
 RegistryOrigin = Literal["system", "user"]
 
 
@@ -16,7 +16,7 @@ class RegistryComponentDraft(BaseModel):
 
 
 class RegistryComponentCreate(BaseModel):
-    component_type: Literal["prompt", "skill"]
+    component_type: Literal["prompt", "skill", "mcp"]
     name: str = Field(min_length=1, max_length=200)
 
 

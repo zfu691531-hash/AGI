@@ -57,6 +57,7 @@ class BaseOpenAICompatibleProviderTest(unittest.TestCase):
         self.assertEqual(call["model"], "qwen2.5:7b")
         self.assertNotIn("enable_thinking", call)
         self.assertNotIn("enable_search", call)
+        self.assertIsNone(provider.runtime_metadata["ttft_ms"])
 
     def test_qwen3_explicitly_disables_thinking_for_ollama(self):
         client = _FakeClient()
@@ -128,6 +129,7 @@ class BaseOpenAICompatibleProviderTest(unittest.TestCase):
 
         self.assertEqual(list(provider.stream([{"role": "user", "content": "hi"}])), ["hi"])
         self.assertIn("ttft_ms", provider.runtime_metadata)
+        self.assertIsNotNone(provider.runtime_metadata["ttft_ms"])
         self.assertEqual(provider.runtime_metadata["concurrency_limit"], 1)
 
 

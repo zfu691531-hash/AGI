@@ -44,7 +44,34 @@ export interface AnswerRuntime {
   desktop_action?: Record<string, unknown> | null;
   registry?: RegistryTrace;
   context?: ContextTrace;
-  error?: string;
+  agent?: AgentTrace;
+  timing?: ProviderTiming;
+  error?: string | { type?: string; message?: string };
+}
+
+export interface ProviderTiming {
+  queue_wait_ms?: number;
+  ttft_ms?: number;
+  inference_ms?: number;
+  total_ms?: number;
+  queued?: boolean;
+  concurrency_limit?: number;
+}
+
+export interface AgentTrace {
+  version: string;
+  max_iterations: number;
+  iterations: number;
+  stop_reason: string;
+  calls: Array<{
+    call_id: string;
+    transport: 'mcp';
+    server: string;
+    tool: string;
+    status: 'success' | 'failed';
+    duration_ms: number;
+    source_count: number;
+  }>;
 }
 
 export interface ContextTrace {

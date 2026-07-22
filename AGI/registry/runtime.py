@@ -11,6 +11,7 @@ def build_code_default_snapshot() -> RegistrySnapshot:
         RegistryComponentDraft(component_id="provider", component_type="provider", origin="system", name="本地 Ollama", config={"asset_ref": "ollama"}),
         RegistryComponentDraft(component_id="router", component_type="router", origin="system", name="默认路由", config={"asset_ref": "sophie-router"}),
         RegistryComponentDraft(component_id="tool", component_type="tool", origin="system", name="天气工具", config={"asset_ref": "weather"}),
+        RegistryComponentDraft(component_id="sophie-mcp", component_type="mcp", origin="system", name="Sophie 本地只读 MCP", config={"asset_ref": "sophie-local-readonly", "mode": "read_only", "allowed_tools": ["datetime", "weather", "news_research"]}),
         RegistryComponentDraft(component_id="daily-ai-news", component_type="skill", origin="system", name="每日 AI 新闻", config={"input_schema": {"type": "object"}, "output_schema": {"type": "string"}, "steps": [{"component_type": "prompt", "component_id": "default-chat", "mode": "simulate"}]}),
         RegistryComponentDraft(component_id="trace", component_type="trace", origin="system", name="Trace 状态", config={"asset_ref": "message-metadata"}),
         RegistryComponentDraft(component_id="storage", component_type="storage", origin="system", name="Storage 状态", config={"asset_ref": "mysql"}),

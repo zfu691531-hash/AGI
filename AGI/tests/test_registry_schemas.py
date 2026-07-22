@@ -61,3 +61,13 @@ def test_safe_skill_test_refuses_write_step():
     )
     with pytest.raises(ValueError, match="safe test"):
         safe_draft_test(draft, {("tool", "files"): object()})
+
+
+def test_accepts_only_allowlisted_read_only_mcp_baseline():
+    valid = RegistryComponentDraft(
+        component_id="mcp-local", component_type="mcp", origin="user", name="Local MCP",
+        config={"asset_ref": "sophie-local-readonly", "mode": "read_only", "allowed_tools": ["weather"]},
+    )
+    assert validate_draft(valid, {}) == []
+    writable = valid.model_copy(update={"config": {**valid.config, "mode": "write"}})
+    assert validate_draft(writable, {})[0].code == "mcp_read_only_required"

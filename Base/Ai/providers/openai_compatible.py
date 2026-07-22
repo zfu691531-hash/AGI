@@ -47,7 +47,7 @@ class OpenAICompatibleChatProvider:
             kwargs = self._prepare_kwargs(kwargs, model=model)
             response = self._client.chat.completions.create(model=model, messages=messages, **kwargs)
             completed_at = time.monotonic()
-            self._record_runtime(request_started, acquired_at, completed_at, completed_at)
+            self._record_runtime(request_started, acquired_at, None, completed_at)
             return response.choices[0].message.content or ""
         except Exception as exc:
             error_type = type(exc).__name__
@@ -89,7 +89,7 @@ class OpenAICompatibleChatProvider:
             self._record_runtime(
                 request_started,
                 acquired_at,
-                first_token_at or completed_at,
+                first_token_at,
                 completed_at,
                 error_type=error_type,
             )
@@ -124,7 +124,7 @@ class OpenAICompatibleChatProvider:
         self,
         request_started: float,
         acquired_at: float,
-        first_token_at: float,
+        first_token_at: float | None,
         completed_at: float,
         *,
         error_type: str | None = None,
@@ -132,7 +132,7 @@ class OpenAICompatibleChatProvider:
         queue_wait_ms = max(0, int((acquired_at - request_started) * 1000))
         self._last_runtime = {
             "queue_wait_ms": queue_wait_ms,
-            "ttft_ms": max(0, int((first_token_at - request_started) * 1000)),
+            "ttft_ms": None if first_token_at is None else max(0, int((first_token_at - request_started) * 1000)),
             "inference_ms": max(0, int((completed_at - acquired_at) * 1000)),
             "total_ms": max(0, int((completed_at - request_started) * 1000)),
             "queued": queue_wait_ms > 0,

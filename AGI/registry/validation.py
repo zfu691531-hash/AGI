@@ -8,6 +8,7 @@ _SUPPORTED_ASSETS = {
     "provider": {"ollama"},
     "router": {"sophie-router"},
     "tool": {"weather"},
+    "mcp": {"sophie-local-readonly"},
 }
 
 
@@ -29,6 +30,12 @@ def validate_draft(draft: RegistryComponentDraft, published_lookup: dict[tuple[s
             reference = (step.get("component_type", ""), step.get("component_id", ""))
             if reference not in published_lookup:
                 return [RegistryValidationError(code="dependency_not_published", message="Skill 步骤必须引用已发布组件。")]
+    if draft.component_type == "mcp":
+        if draft.config.get("mode") != "read_only":
+            return [RegistryValidationError(code="mcp_read_only_required", message="MCP 基线只允许只读模式。")]
+        tools = draft.config.get("allowed_tools", [])
+        if not isinstance(tools, list) or any(not isinstance(tool, str) or not tool for tool in tools):
+            return [RegistryValidationError(code="invalid_mcp_allowlist", message="MCP 必须配置明确的工具白名单。")]
     return []
 
 
