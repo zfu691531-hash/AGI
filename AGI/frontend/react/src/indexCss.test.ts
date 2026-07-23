@@ -14,18 +14,30 @@ describe('C2 status color contract', () => {
 });
 
 describe('continuous composer layout contract', () => {
-  it('keeps the stream, agent selector and composer in stable rows when the optional notice is absent', () => {
+  it('keeps the stream, grouped controls and composer in stable rows when the optional notice is absent', () => {
     expect(c2Styles).toMatch(/\.conversation-stream\s*\{[^}]*grid-row:\s*4;/s);
-    expect(c2Styles).toMatch(/\.agent-selector-shell\s*\{[^}]*grid-row:\s*5;/s);
-    expect(c2Styles).toMatch(/\.memory-mode-selector\s*\{[^}]*grid-row:\s*6;/s);
-    expect(c2Styles).toMatch(/\.realtime-voice-launch,[\s\S]*?grid-row:\s*7;/s);
-    expect(c2Styles).toMatch(/\.continuous-composer\s*\{[^}]*grid-row:\s*8;/s);
+    expect(c2Styles).toMatch(/\.chat-control-dock\s*\{[^}]*grid-row:\s*5;/s);
+    expect(c2Styles).toMatch(/\.continuous-composer\s*\{[^}]*grid-row:\s*6;/s);
   });
 });
 
 describe('message width contract', () => {
+  it('separates the wide interaction workspace from the comfortable answer line length', () => {
+    expect(c2Styles).toMatch(/--chat-reading:\s*820px;/);
+    expect(c2Styles).toMatch(/--chat-workspace:\s*1240px;/);
+    expect(c2Styles).toMatch(/\.chat-message\s*\{[^}]*width:\s*min\(var\(--chat-workspace\),\s*100%\);/s);
+    expect(c2Styles).toMatch(/\.message-content\s*\{[^}]*max-width:\s*var\(--chat-reading\);/s);
+    expect(c2Styles).toMatch(/\.chat-message\.assistant\s*>\s*:not\(\.message-author\)\s*\{[^}]*max-width:\s*var\(--chat-reading\);/s);
+  });
+
   it('wraps long unbroken source URLs inside the reading column', () => {
     expect(c2Styles).toMatch(/\.message-content\s*\{[^}]*overflow-wrap:\s*anywhere;/s);
+  });
+
+  it('collapses the control dock before it crowds medium and narrow screens', () => {
+    expect(c2Styles).toMatch(/@media\s*\(max-width:\s*900px\)[\s\S]*?\.chat-control-dock\s*\{[^}]*grid-template-columns:\s*1fr;/s);
+    expect(c2Styles).toMatch(/@media\s*\(max-width:\s*560px\)[\s\S]*?\.agent-selector-shell\s*\{[^}]*grid-template-columns:\s*1fr;/s);
+    expect(c2Styles).toMatch(/\.topbar-nav-item\s*\{[^}]*white-space:\s*nowrap;/s);
   });
 });
 

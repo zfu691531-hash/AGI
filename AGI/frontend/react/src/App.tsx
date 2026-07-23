@@ -227,31 +227,35 @@ export default function App() {
             {messages.length === 0 ? <div className="conversation-empty"><span><Sparkles size={25} /></span><h2>今天想让我帮你做什么？</h2><p>可以聊天、查询实时信息，或执行已支持的本机任务。</p></div>
               : messages.map((message, index) => <ChatMessage key={message.message_uuid || `${message.role}-${index}`} message={message} onResolveTool={async (confirmationId, allow) => { try { const result = await resolveToolConfirmation(confirmationId, allow); setMessages(current => current.map(item => item.message_uuid === result.message_uuid ? { ...item, content: result.answer, status: result.status, runtime: result.runtime } : item)); } catch (error) { setNotice(error instanceof Error ? error.message : '确认操作失败'); } }} />)}
           </section>
-          <AgentSelector agents={agents} value={selectedAgentId} onChange={(agentId) => {
-            setSelectedAgentId(agentId);
-            setActiveSessionId(undefined);
-            setMessages([]);
-            const name = agentId ? agents.find((agent) => agent.agent_id === agentId)?.name || agentId : 'Sophie';
-            setNotice(`已切换到 ${name}，后续消息使用该 Agent。`);
-          }} />
-          <label className="memory-mode-selector"><span>记忆思考</span><select aria-label="记忆思考模式" value={memoryMode} onChange={(event) => setMemoryMode(event.target.value as typeof memoryMode)}><option value="auto">自动</option><option value="quick">快速回忆</option><option value="deep">深度思考</option></select></label>
-          <Suspense fallback={<div className="realtime-voice-launch"><button type="button" disabled>正在加载实时语音…</button></div>}>
-            <RealtimeVoiceConversation
-              active={route.kind === 'chat'}
-              disabled={sessionDiscoveryPending || capabilities?.realtime_voice?.enabled === false}
-              sessionUuid={activeSessionId}
-              agentId={selectedAgentId}
-              memoryMode={memoryMode}
-              onSessionCommitted={(sessionUuid) => {
-                setActiveSessionId(sessionUuid);
-                void listMessages(sessionUuid)
-                  .then((items) => setMessages(items.map(asChatMessage)))
-                  .catch((error) => setNotice(error instanceof Error ? error.message : '实时通话记录刷新失败'));
-              }}
-              onNotice={setNotice}
-            />
-          </Suspense>
-          {capabilities?.realtime_voice?.enabled === false && <p className="voice-capability-note" role="status">实时语音不可用：{capabilities.realtime_voice.reason || '本机语音运行时尚未就绪。'}</p>}
+          <section className="chat-control-dock" aria-label="对话控制">
+            <AgentSelector agents={agents} value={selectedAgentId} onChange={(agentId) => {
+              setSelectedAgentId(agentId);
+              setActiveSessionId(undefined);
+              setMessages([]);
+              const name = agentId ? agents.find((agent) => agent.agent_id === agentId)?.name || agentId : 'Sophie';
+              setNotice(`已切换到 ${name}，后续消息使用该 Agent。`);
+            }} />
+            <div className="chat-mode-controls">
+              <label className="memory-mode-selector"><span>记忆思考</span><select aria-label="记忆思考模式" value={memoryMode} onChange={(event) => setMemoryMode(event.target.value as typeof memoryMode)}><option value="auto">自动</option><option value="quick">快速回忆</option><option value="deep">深度思考</option></select></label>
+              <Suspense fallback={<div className="realtime-voice-launch"><button type="button" disabled>正在加载实时语音…</button></div>}>
+                <RealtimeVoiceConversation
+                  active={route.kind === 'chat'}
+                  disabled={sessionDiscoveryPending || capabilities?.realtime_voice?.enabled === false}
+                  sessionUuid={activeSessionId}
+                  agentId={selectedAgentId}
+                  memoryMode={memoryMode}
+                  onSessionCommitted={(sessionUuid) => {
+                    setActiveSessionId(sessionUuid);
+                    void listMessages(sessionUuid)
+                      .then((items) => setMessages(items.map(asChatMessage)))
+                      .catch((error) => setNotice(error instanceof Error ? error.message : '实时通话记录刷新失败'));
+                  }}
+                  onNotice={setNotice}
+                />
+              </Suspense>
+              {capabilities?.realtime_voice?.enabled === false && <p className="voice-capability-note" role="status">实时语音不可用：{capabilities.realtime_voice.reason || '本机语音运行时尚未就绪。'}</p>}
+            </div>
+          </section>
           <form className="continuous-composer" onSubmit={submit}>
             <VoiceInputControls
               disabled={sending || sessionDiscoveryPending || capabilities?.voice?.input_enabled === false}

@@ -62,6 +62,7 @@ describe('focused Sophie app', () => {
     expect(container.querySelector('.continuous-app')).toBeInTheDocument();
     expect(container.querySelector('.sophie-topbar')).toBeInTheDocument();
     expect(container.querySelector('.conversation-column')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '对话控制' })).toBeInTheDocument();
     expect(container.querySelector('.continuous-composer')).toBeInTheDocument();
     expect(container.querySelector('.sophie-sidebar')).not.toBeInTheDocument();
     expect(container.querySelector('.pending-nav')).not.toBeInTheDocument();
