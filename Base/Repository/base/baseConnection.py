@@ -213,6 +213,16 @@ class BaseConnection(ABC):
                 logger.debug(f"表已存在，跳过创建表：{oe}")
                 # 表已存在  忽略
                 return 0
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            logger.warning(f"SQL 执行失败（OperationalError {oe.args[0]}）：{oe}")
+            if operation_type == OperationType.QUERY:
+                return []
+            if operation_type == OperationType.INSERT:
+                return -1
+            return -1
         except Exception as e:
             logger.warning(f"SQL 执行失败，标记连接为不可用：{e}")
             self._is_available = False

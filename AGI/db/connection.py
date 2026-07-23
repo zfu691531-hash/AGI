@@ -138,3 +138,6 @@ def init_agi_tables() -> None:
         ok = model.create_table()
         if not ok:
             logger.warning("AGI table initialization may have failed: %s", model.get_table_name())
+
+    if not AGIDataset.ensure_schema_compatibility():
+        logger.warning("AGI dataset schema compatibility migration may have failed")

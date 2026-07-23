@@ -98,6 +98,28 @@ class AGIDataset(AGIBaseDBModel):
             "updated_at": self.updated_at,
         }
 
+    @classmethod
+    def ensure_schema_compatibility(cls) -> bool:
+        """Upgrade dataset tables created by the earlier schema_json prototype."""
+        db = cls.get_db_connection()
+        columns = db.execute("SHOW COLUMNS FROM agi_datasets")
+        names = {row.get("Field") for row in columns}
+        if "schema_definition_json" not in names:
+            changed = db.execute(
+                "ALTER TABLE agi_datasets "
+                "ADD COLUMN schema_definition_json MEDIUMTEXT AFTER content_sha256"
+            )
+            if changed == -1:
+                return False
+        if "schema_json" in names:
+            copied = db.execute(
+                "UPDATE agi_datasets "
+                "SET schema_definition_json = COALESCE(schema_definition_json, schema_json)"
+            )
+            if copied == -1:
+                return False
+        return True
+
 
 class AGIDatasetSample(AGIBaseDBModel):
     table_alias: ClassVar[str] = "agi_dataset_samples"

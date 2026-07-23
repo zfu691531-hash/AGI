@@ -65,6 +65,7 @@ describe('focused Sophie app', () => {
     expect(container.querySelector('.conversation-column')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: '对话控制' })).toBeInTheDocument();
     expect(container.querySelector('.continuous-composer')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /对话设置/ })).toHaveAttribute('aria-expanded', 'false');
     expect(container.querySelector('.sophie-sidebar')).not.toBeInTheDocument();
     expect(container.querySelector('.pending-nav')).not.toBeInTheDocument();
     expect(container.querySelector('.new-chat-button')).not.toBeInTheDocument();

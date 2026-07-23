@@ -245,6 +245,65 @@ def test_base_connection_execute_insert_signature():
     assert 'commit' in params
 
 
+def test_execute_returns_failure_and_rolls_back_non_table_operational_errors():
+    from pymysql.err import OperationalError
+
+    class FailingCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute(self, *_args):
+            raise OperationalError(1054, "unknown column")
+
+    class FailingRawConnection:
+        rolled_back = False
+        closed = False
+
+        def cursor(self):
+            return FailingCursor()
+
+        def rollback(self):
+            self.rolled_back = True
+
+        def close(self):
+            self.closed = True
+
+    raw = FailingRawConnection()
+
+    class TestConnection(BaseConnection):
+        def _ensure_database_exists(self):
+            pass
+
+        def _create_connection_pool(self):
+            pass
+
+        def _get_raw_connection(self):
+            return raw
+
+        def get_connection_url(self):
+            return "test://test-db"
+
+    conn = TestConnection(
+        host="localhost",
+        user="test",
+        password="test",
+        database="test",
+        port=3306,
+        charset="utf8",
+        mincached=0,
+        maxcached=0,
+        maxconnections=1,
+        blocking=False,
+    )
+
+    assert conn.execute("UPDATE example SET missing = %s", ("value",)) == -1
+    assert raw.rolled_back is True
+    assert raw.closed is True
+
+
 def test_base_connection_execute_method_exists():
     """测试新的统一 execute 方法存在"""
     assert hasattr(BaseConnection, 'execute')

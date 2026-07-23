@@ -16,8 +16,9 @@ describe('C2 status color contract', () => {
 describe('continuous composer layout contract', () => {
   it('keeps the stream, grouped controls and composer in stable rows when the optional notice is absent', () => {
     expect(c2Styles).toMatch(/\.conversation-stream\s*\{[^}]*grid-row:\s*4;/s);
-    expect(c2Styles).toMatch(/\.chat-control-dock\s*\{[^}]*grid-row:\s*5;/s);
-    expect(c2Styles).toMatch(/\.continuous-composer\s*\{[^}]*grid-row:\s*6;/s);
+    expect(c2Styles).toMatch(/\.chat-composer-shell\s*\{[^}]*grid-row:\s*5\s*\/\s*7;/s);
+    expect(c2Styles).toMatch(/\.chat-control-dock\s*\{[^}]*width:\s*100%;/s);
+    expect(c2Styles).toMatch(/\.continuous-composer\s*\{[^}]*width:\s*100%;/s);
   });
 });
 

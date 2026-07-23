@@ -79,6 +79,17 @@ def test_jsonl_import_persists_quality_hash_and_source_audit(monkeypatch):
     assert samples[1].validation_issue == "缺少可识别的输入/输出字段"
 
 
+def test_dataset_schema_uses_the_versioned_schema_definition_column():
+    dataset = AGIDataset(
+        user_id="local",
+        name="schema contract",
+        schema_definition_json='{"instruction":"string"}',
+    )
+
+    assert "`schema_definition_json` MEDIUMTEXT" in AGIDataset.create_table_sql
+    assert dataset.to_public_dict()["schema"] == {"instruction": "string"}
+
+
 @pytest.mark.parametrize(
     ("content", "data_format", "message"),
     [

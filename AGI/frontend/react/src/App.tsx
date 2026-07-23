@@ -1,5 +1,5 @@
 import { FormEvent, lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Sparkles, Square } from 'lucide-react';
+import { ArrowUp, ChevronDown, SlidersHorizontal, Sparkles, Square } from 'lucide-react';
 
 import { cancelRuntimeRequest, createSession, getCapabilities, getSophieSettings, listMessages, listSessions, resolveToolConfirmation, streamChat } from './api/client';
 import { listAgents } from './agent/agentApi';
@@ -54,6 +54,7 @@ export default function App() {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
   const [memoryMode, setMemoryMode] = useState<'auto' | 'quick' | 'deep'>('auto');
+  const [chatControlsExpanded, setChatControlsExpanded] = useState(false);
   const [voiceDraft, setVoiceDraft] = useState<VoiceInputDraft | null>(null);
   const [capabilities, setCapabilities] = useState<AGICapabilities | null>(null);
   const [activeRequestId, setActiveRequestId] = useState('');
@@ -228,56 +229,69 @@ export default function App() {
             {messages.length === 0 ? <div className="conversation-empty"><span><Sparkles size={25} /></span><h2>今天想让我帮你做什么？</h2><p>可以聊天、查询实时信息，或执行已支持的本机任务。</p></div>
               : messages.map((message, index) => <ChatMessage key={message.message_uuid || `${message.role}-${index}`} message={message} onResolveTool={async (confirmationId, allow) => { try { const result = await resolveToolConfirmation(confirmationId, allow); setMessages(current => current.map(item => item.message_uuid === result.message_uuid ? { ...item, content: result.answer, status: result.status, runtime: result.runtime } : item)); } catch (error) { setNotice(error instanceof Error ? error.message : '确认操作失败'); } }} />)}
           </section>
-          <section className="chat-control-dock" aria-label="对话控制">
-            <AgentSelector agents={agents} value={selectedAgentId} onChange={(agentId) => {
-              setSelectedAgentId(agentId);
-              setActiveSessionId(undefined);
-              setMessages([]);
-              const name = agentId ? agents.find((agent) => agent.agent_id === agentId)?.name || agentId : 'Sophie';
-              setNotice(`已切换到 ${name}，后续消息使用该 Agent。`);
-            }} />
-            <div className="chat-mode-controls">
-              <label className="memory-mode-selector"><span>记忆思考</span><select aria-label="记忆思考模式" value={memoryMode} onChange={(event) => setMemoryMode(event.target.value as typeof memoryMode)}><option value="auto">自动</option><option value="quick">快速回忆</option><option value="deep">深度思考</option></select></label>
-              <Suspense fallback={<div className="realtime-voice-launch"><button type="button" disabled>正在加载实时语音…</button></div>}>
-                <RealtimeVoiceConversation
-                  active={route.kind === 'chat'}
-                  disabled={sessionDiscoveryPending || capabilities?.realtime_voice?.enabled === false}
-                  sessionUuid={activeSessionId}
-                  agentId={selectedAgentId}
-                  memoryMode={memoryMode}
-                  onSessionCommitted={(sessionUuid) => {
-                    setActiveSessionId(sessionUuid);
-                    void listMessages(sessionUuid)
-                      .then((items) => setMessages(items.map(asChatMessage)))
-                      .catch((error) => setNotice(error instanceof Error ? error.message : '实时通话记录刷新失败'));
-                  }}
-                  onNotice={setNotice}
-                />
-              </Suspense>
-              {capabilities?.realtime_voice?.enabled === false && <p className="voice-capability-note" role="status">实时语音不可用：{capabilities.realtime_voice.reason || '本机语音运行时尚未就绪。'}</p>}
-            </div>
-          </section>
-          <form className="continuous-composer" onSubmit={submit}>
-            <VoiceInputControls
-              disabled={sending || sessionDiscoveryPending || capabilities?.voice?.input_enabled === false}
-              input={input}
-              draft={voiceDraft}
-              onInputChange={setInput}
-              onDraftChange={setVoiceDraft}
-              onNotice={setNotice}
-            />
-            {capabilities?.voice?.input_enabled === false && <span className="voice-capability-note" title={capabilities.voice.reason}>录音转写未配置</span>}
-            <textarea value={input} onChange={(e) => setInput(e.target.value)} placeholder="给 Sophie 发送消息" rows={2} aria-label="消息" />
-            <div className="composer-actions">
-              {sending
-                ? <button className="cancel-run-button" type="button" aria-label="取消运行" onClick={() => {
-                  if (activeRequestId) void cancelRuntimeRequest(activeRequestId);
-                  setNotice('正在取消本次运行…');
-                }}><Square size={16} /></button>
-                : <button className="send-button" type="submit" aria-label="发送" disabled={sessionDiscoveryPending || !input.trim()}><ArrowUp size={20} /></button>}
-            </div>
-            <p>Sophie 可能会出错。实时回答请检查来源。</p>
-          </form>
+          <div className="chat-composer-shell">
+            <button
+              className="chat-controls-toggle"
+              type="button"
+              aria-expanded={chatControlsExpanded}
+              aria-controls="chat-control-dock"
+              onClick={() => setChatControlsExpanded((expanded) => !expanded)}
+            >
+              <SlidersHorizontal size={16} />
+              <span><strong>对话设置</strong><small>{agents.find((agent) => agent.agent_id === selectedAgentId)?.name || 'Sophie'} · {{ auto: '自动判断', quick: '快速回忆', deep: '深度思考' }[memoryMode]} · 实时语音</small></span>
+              <ChevronDown size={17} />
+            </button>
+            <section id="chat-control-dock" className="chat-control-dock" data-expanded={chatControlsExpanded} aria-label="对话控制">
+              <AgentSelector agents={agents} value={selectedAgentId} onChange={(agentId) => {
+                setSelectedAgentId(agentId);
+                setActiveSessionId(undefined);
+                setMessages([]);
+                const name = agentId ? agents.find((agent) => agent.agent_id === agentId)?.name || agentId : 'Sophie';
+                setNotice(`已切换到 ${name}，后续消息使用该 Agent。`);
+              }} />
+              <div className="chat-mode-controls">
+                <label className="memory-mode-selector"><span>记忆策略</span><select aria-label="记忆思考模式" value={memoryMode} onChange={(event) => setMemoryMode(event.target.value as typeof memoryMode)}><option value="auto">自动判断</option><option value="quick">快速回忆</option><option value="deep">深度思考</option></select></label>
+                <Suspense fallback={<div className="realtime-voice-launch"><button type="button" disabled>正在加载实时语音…</button></div>}>
+                  <RealtimeVoiceConversation
+                    active={route.kind === 'chat'}
+                    disabled={sessionDiscoveryPending || capabilities?.realtime_voice?.enabled === false}
+                    sessionUuid={activeSessionId}
+                    agentId={selectedAgentId}
+                    memoryMode={memoryMode}
+                    onSessionCommitted={(sessionUuid) => {
+                      setActiveSessionId(sessionUuid);
+                      void listMessages(sessionUuid)
+                        .then((items) => setMessages(items.map(asChatMessage)))
+                        .catch((error) => setNotice(error instanceof Error ? error.message : '实时通话记录刷新失败'));
+                    }}
+                    onNotice={setNotice}
+                  />
+                </Suspense>
+                {capabilities?.realtime_voice?.enabled === false && <p className="voice-capability-note" role="status">实时语音不可用：{capabilities.realtime_voice.reason || '本机语音运行时尚未就绪。'}</p>}
+              </div>
+            </section>
+            <form className="continuous-composer" onSubmit={submit}>
+              <VoiceInputControls
+                disabled={sending || sessionDiscoveryPending || capabilities?.voice?.input_enabled === false}
+                input={input}
+                draft={voiceDraft}
+                onInputChange={setInput}
+                onDraftChange={setVoiceDraft}
+                onNotice={setNotice}
+              />
+              {capabilities?.voice?.input_enabled === false && <span className="voice-capability-note" title={capabilities.voice.reason}>录音转写未配置</span>}
+              <textarea value={input} onChange={(e) => setInput(e.target.value)} placeholder="给 Sophie 发送消息" rows={2} aria-label="消息" />
+              <div className="composer-actions">
+                {sending
+                  ? <button className="cancel-run-button" type="button" aria-label="取消运行" onClick={() => {
+                    if (activeRequestId) void cancelRuntimeRequest(activeRequestId);
+                    setNotice('正在取消本次运行…');
+                  }}><Square size={16} /></button>
+                  : <button className="send-button" type="submit" aria-label="发送" disabled={sessionDiscoveryPending || !input.trim()}><ArrowUp size={20} /></button>}
+              </div>
+              <p>Sophie 可能会出错。实时回答请检查来源。</p>
+            </form>
+          </div>
         </div>
         {route.kind === 'tasks' && <TaskWorkbench />}
         {route.kind === 'datasets' && <DatasetWorkbench onNavigate={navigateSophie} />}
