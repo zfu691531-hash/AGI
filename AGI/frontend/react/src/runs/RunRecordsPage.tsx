@@ -28,7 +28,23 @@ const EMPTY_PAGE: RunRecordPage = {
   items: [],
   total: 0,
   summary: { total: 0, success: 0, failed: 0, pending_confirmation: 0, attention: 0 },
-  facets: { routes: [] },
+  evaluation: {
+    total: 0,
+    completed: 0,
+    success: 0,
+    failed: 0,
+    pending_confirmation: 0,
+    attention: 0,
+    success_rate: null,
+    duration_sample_count: 0,
+    average_duration_ms: null,
+    p95_duration_ms: null,
+    source_runs: 0,
+    source_rate: null,
+    step_runs: 0,
+    step_rate: null,
+  },
+  facets: { routes: [], route_stats: [] },
 };
 
 const ROUTE_LABELS: Record<string, string> = {
@@ -53,6 +69,10 @@ function formatDuration(value?: number) {
   if (value == null) return '耗时未记录';
   if (value < 1000) return `${value} ms`;
   return `${(value / 1000).toFixed(value < 10000 ? 1 : 0)} 秒`;
+}
+
+function formatRate(value: number | null) {
+  return value == null ? '—' : `${Math.round(value * 100)}%`;
 }
 
 function formatRunTime(value?: string) {
@@ -147,7 +167,8 @@ export function RunRecordsPage({
               pending_confirmation: pending,
               attention: failed + pending,
             },
-            facets: nextPage.facets ?? { routes: [] },
+            evaluation: nextPage.evaluation ?? EMPTY_PAGE.evaluation,
+            facets: nextPage.facets ?? { routes: [], route_stats: [] },
           });
         }
       })
@@ -185,52 +206,121 @@ export function RunRecordsPage({
     <main className="workbench-page runs-page">
       <header className="workbench-hero runs-hero">
         <div>
-          <p className="eyebrow">执行观察台</p>
-          <h1>运行记录</h1>
-          <p>先处理失败和待确认，再按路线、时间或关键词定位一次任务。</p>
+          <p className="eyebrow">质量、性能与执行观察</p>
+          <h1>运行评估</h1>
+          <p>用真实运行样本评估 Sophie 的可靠性、响应性能、路线选择与执行质量。</p>
         </div>
         <button type="button" onClick={() => setReloadKey((value) => value + 1)}>
           <RefreshCw size={15} />刷新
         </button>
       </header>
 
-      <section className="run-summary" aria-label="运行概览">
-        <button
-          type="button"
-          className={filters.attention ? 'active attention' : 'attention'}
-          onClick={() => updateFilters({ attention: true, status: undefined })}
-        >
-          <span>需关注</span>
-          <strong>{page.summary.attention}</strong>
-          <small>失败 {page.summary.failed} · 待确认 {page.summary.pending_confirmation}</small>
-        </button>
-        <button
-          type="button"
-          className={filters.status === 'failed' ? 'active' : ''}
-          onClick={() => updateFilters({ status: 'failed', attention: undefined })}
-        >
-          <span>失败</span>
-          <strong>{page.summary.failed}</strong>
-          <small>运行已报告错误</small>
-        </button>
-        <button
-          type="button"
-          className={filters.status === 'success' ? 'active' : ''}
-          onClick={() => updateFilters({ status: 'success', attention: undefined })}
-        >
-          <span>成功</span>
-          <strong>{page.summary.success}</strong>
-          <small>已完成且未报告错误</small>
-        </button>
-        <button
-          type="button"
-          className={!filters.status && !filters.attention ? 'active' : ''}
-          onClick={() => updateFilters({ status: undefined, attention: undefined })}
-        >
-          <span>全部运行</span>
-          <strong>{page.summary.total}</strong>
-          <small>{filters.session_uuid ? '当前对话范围' : '当前可见范围'}</small>
-        </button>
+      <section className="run-evaluation" aria-labelledby="run-evaluation-title">
+        <header className="evaluation-heading">
+          <div>
+            <h2 id="run-evaluation-title">可靠性与性能</h2>
+            <p>{filters.session_uuid ? '当前对话的全部可见运行' : '全部可见运行'}，不受下方明细筛选影响。</p>
+          </div>
+          <span>{page.evaluation.duration_sample_count} / {page.evaluation.total} 条包含耗时</span>
+        </header>
+        <div className="run-metrics-grid">
+          <button
+            type="button"
+            className={!filters.status && !filters.attention ? 'active' : ''}
+            onClick={() => updateFilters({ status: undefined, attention: undefined })}
+          >
+            <span>总运行</span>
+            <strong>{page.evaluation.total}</strong>
+            <small>当前评估样本</small>
+          </button>
+          <button
+            type="button"
+            className={filters.status === 'success' ? 'active positive' : 'positive'}
+            onClick={() => updateFilters({ status: 'success', attention: undefined })}
+          >
+            <span>成功率</span>
+            <strong>{formatRate(page.evaluation.success_rate)}</strong>
+            <small>{page.evaluation.success} / {page.evaluation.completed} 次已结束运行</small>
+          </button>
+          <button
+            type="button"
+            className={filters.status === 'failed' ? 'active' : ''}
+            onClick={() => updateFilters({ status: 'failed', attention: undefined })}
+          >
+            <span>失败</span>
+            <strong>{page.evaluation.failed}</strong>
+            <small>运行已报告错误</small>
+          </button>
+          <button
+            type="button"
+            className={filters.status === 'pending_confirmation' ? 'active' : ''}
+            onClick={() => updateFilters({ status: 'pending_confirmation', attention: undefined })}
+          >
+            <span>待确认</span>
+            <strong>{page.evaluation.pending_confirmation}</strong>
+            <small>等待用户决定</small>
+          </button>
+          <article>
+            <span>平均耗时</span>
+            <strong>{formatDuration(page.evaluation.average_duration_ms ?? undefined)}</strong>
+            <small>{page.evaluation.duration_sample_count} 条有效样本</small>
+          </article>
+          <article>
+            <span>P95 耗时</span>
+            <strong>{formatDuration(page.evaluation.p95_duration_ms ?? undefined)}</strong>
+            <small>{page.evaluation.duration_sample_count} 条耗时样本的 95 分位</small>
+          </article>
+          <article>
+            <span>来源记录率</span>
+            <strong>{formatRate(page.evaluation.source_rate)}</strong>
+            <small>{page.evaluation.source_runs} / {page.evaluation.total} 次运行</small>
+          </article>
+          <article>
+            <span>步骤记录率</span>
+            <strong>{formatRate(page.evaluation.step_rate)}</strong>
+            <small>{page.evaluation.step_runs} / {page.evaluation.total} 次运行</small>
+          </article>
+        </div>
+        <p className="evaluation-definition">
+          成功率只统计成功或失败的已结束运行；待确认不进入分母。耗时指标只使用已记录且非负的总耗时。
+        </p>
+      </section>
+
+      <section className="route-evaluation" aria-labelledby="route-evaluation-title">
+        <header className="evaluation-heading">
+          <div><h2 id="route-evaluation-title">路线分布</h2><p>比较各执行路线的使用量、结果与平均耗时。</p></div>
+          {filters.route && <button type="button" onClick={() => updateFilters({ route: undefined })}>查看全部路线</button>}
+        </header>
+        {page.facets.route_stats.length ? (
+          <div className="route-stat-list">
+            {page.facets.route_stats.map((stat) => (
+              <button
+                key={stat.route}
+                type="button"
+                className={filters.route === stat.route ? 'active' : ''}
+                onClick={() => updateFilters({ route: filters.route === stat.route ? undefined : stat.route })}
+              >
+                <span className="route-stat-name"><strong>{routeLabel(stat.route)}</strong><small>{stat.route}</small></span>
+                <span className="route-stat-bar" aria-hidden="true"><i style={{ width: `${Math.max(3, stat.share * 100)}%` }} /></span>
+                <span className="route-stat-value"><strong>{stat.count}</strong><small>{formatRate(stat.share)}</small></span>
+                <span className="route-stat-meta">成功 {stat.success} · 失败 {stat.failed} · 平均 {formatDuration(stat.average_duration_ms ?? undefined)}（{stat.duration_sample_count} 个耗时样本）</span>
+              </button>
+            ))}
+          </div>
+        ) : <p className="muted-copy">还没有足够的路线数据。</p>}
+      </section>
+
+      <section className="run-log-section" aria-labelledby="run-log-title">
+        <header className="evaluation-heading">
+          <div><h2 id="run-log-title">运行明细</h2><p>用于定位异常和追溯一次具体任务。</p></div>
+          <button
+            type="button"
+            className={filters.attention ? 'active attention' : 'attention'}
+            onClick={() => updateFilters({ attention: true, status: undefined })}
+          >
+            需关注 {page.summary.attention}
+          </button>
+        </header>
       </section>
 
       <section className="run-controls" aria-label="筛选运行记录">

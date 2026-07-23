@@ -155,11 +155,32 @@ export interface RunRecordSummary {
   pending_confirmation: number;
   attention: number;
 }
+export interface RunRecordEvaluation extends RunRecordSummary {
+  completed: number;
+  success_rate: number | null;
+  duration_sample_count: number;
+  average_duration_ms: number | null;
+  p95_duration_ms: number | null;
+  source_runs: number;
+  source_rate: number | null;
+  step_runs: number;
+  step_rate: number | null;
+}
+export interface RunRouteStat {
+  route: string;
+  count: number;
+  share: number;
+  success: number;
+  failed: number;
+  average_duration_ms: number | null;
+  duration_sample_count: number;
+}
 export interface RunRecordPage {
   items: RunRecord[];
   total: number;
   summary: RunRecordSummary;
-  facets: { routes: string[] };
+  evaluation: RunRecordEvaluation;
+  facets: { routes: string[]; route_stats: RunRouteStat[] };
 }
 export interface RunRecordFilters {
   status?: RunRecordStatus;

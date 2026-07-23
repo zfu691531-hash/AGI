@@ -1,6 +1,7 @@
 import json
 import unittest
 from datetime import datetime
+from unittest.mock import Mock
 
 from AGI.models.db.message import AGIMessage
 from AGI.services.run_record_service import RunRecordService
@@ -41,7 +42,10 @@ class RunRecordServiceTest(unittest.TestCase):
         self.assertEqual(page["summary"], {
             "total": 1, "success": 1, "failed": 0, "pending_confirmation": 0, "attention": 0,
         })
+        self.assertEqual(page["evaluation"]["success_rate"], 1.0)
+        self.assertIsNone(page["evaluation"]["average_duration_ms"])
         self.assertEqual(page["facets"]["routes"], ["cloud_search"])
+        self.assertEqual(page["facets"]["route_stats"][0]["route"], "cloud_search")
         self.assertNotIn("metadata_json", page["items"][0])
 
     def test_list_records_filters_on_persisted_status_route_sources_and_steps(self):
@@ -83,6 +87,112 @@ class RunRecordServiceTest(unittest.TestCase):
         self.assertEqual(search_page["items"][0]["message_uuid"], "failed")
         self.assertEqual(attention_page["summary"]["attention"], 2)
         self.assertEqual(attention_page["facets"]["routes"], ["cloud_fast", "local_tool", "mcp_tool"])
+
+    def test_evaluation_calculates_reliability_performance_and_execution_coverage(self):
+        rows = [
+            message("a", "u1", "assistant", {"route": "cloud_fast", "sources": [{"title": "A"}], "steps": []}, duration_ms=100),
+            message("b", "u1", "assistant", {"route": "cloud_fast", "sources": [{"title": "B"}], "steps": [{"skill_name": "search"}]}, duration_ms=200),
+            message("c", "u1", "assistant", {"route": "local_tool", "sources": [], "steps": []}, status="failed", duration_ms=1000),
+            message("d", "u1", "assistant", {"route": "mcp_tool", "sources": [], "steps": []}, status="pending_confirmation"),
+        ]
+        service = RunRecordService(message_reader=lambda **_kwargs: rows)
+
+        page = service.list_records(
+            "u1", status=None, attention=None, route=None, source=None, steps=None,
+            session_uuid=None, query=None, sort="attention", limit=30, offset=0,
+        )
+
+        self.assertEqual(page["evaluation"], {
+            "total": 4,
+            "completed": 3,
+            "success": 2,
+            "failed": 1,
+            "pending_confirmation": 1,
+            "attention": 2,
+            "success_rate": 0.6667,
+            "duration_sample_count": 3,
+            "average_duration_ms": 433,
+            "p95_duration_ms": 1000,
+            "source_runs": 2,
+            "source_rate": 0.5,
+            "step_runs": 1,
+            "step_rate": 0.25,
+        })
+        self.assertEqual(page["facets"]["route_stats"][0], {
+            "route": "cloud_fast",
+            "count": 2,
+            "share": 0.5,
+            "success": 2,
+            "failed": 0,
+            "average_duration_ms": 150,
+            "duration_sample_count": 2,
+        })
+
+    def test_empty_and_pending_only_samples_have_explicit_null_rates_and_durations(self):
+        empty_service = RunRecordService(message_reader=lambda **_kwargs: [])
+        pending_service = RunRecordService(message_reader=lambda **_kwargs: [
+            message(
+                "pending",
+                "u1",
+                "assistant",
+                {"route": "mcp_tool", "sources": [], "steps": []},
+                status="pending_confirmation",
+                duration_ms=-1,
+            ),
+        ])
+
+        empty = empty_service.list_records(
+            "u1", status=None, attention=None, route=None, source=None, steps=None,
+            session_uuid=None, query=None, sort="attention", limit=30, offset=0,
+        )
+        pending = pending_service.list_records(
+            "u1", status=None, attention=None, route=None, source=None, steps=None,
+            session_uuid=None, query=None, sort="attention", limit=30, offset=0,
+        )
+
+        self.assertEqual(empty["evaluation"], {
+            "total": 0,
+            "completed": 0,
+            "success": 0,
+            "failed": 0,
+            "pending_confirmation": 0,
+            "attention": 0,
+            "success_rate": None,
+            "duration_sample_count": 0,
+            "average_duration_ms": None,
+            "p95_duration_ms": None,
+            "source_runs": 0,
+            "source_rate": None,
+            "step_runs": 0,
+            "step_rate": None,
+        })
+        self.assertEqual(empty["facets"], {"routes": [], "route_stats": []})
+        self.assertIsNone(pending["evaluation"]["success_rate"])
+        self.assertEqual(pending["evaluation"]["completed"], 0)
+        self.assertEqual(pending["evaluation"]["duration_sample_count"], 0)
+        self.assertIsNone(pending["evaluation"]["average_duration_ms"])
+        self.assertIsNone(pending["evaluation"]["p95_duration_ms"])
+        self.assertEqual(pending["evaluation"]["source_rate"], 0)
+        self.assertEqual(pending["evaluation"]["step_rate"], 0)
+        self.assertIsNone(pending["facets"]["route_stats"][0]["average_duration_ms"])
+
+    def test_list_uses_one_candidate_read_and_never_reads_requests_per_row(self):
+        rows = [
+            message("a", "u1", "assistant", {"route": "cloud_fast", "sources": [], "steps": []}),
+            message("b", "u1", "assistant", {"route": "local_tool", "sources": [], "steps": []}),
+        ]
+        message_reader = Mock(return_value=rows)
+        request_reader = Mock(side_effect=AssertionError("list must not read requests per row"))
+        service = RunRecordService(message_reader=message_reader, request_reader=request_reader)
+
+        page = service.list_records(
+            "u1", status=None, attention=None, route=None, source=None, steps=None,
+            session_uuid=None, query=None, sort="attention", limit=30, offset=0,
+        )
+
+        self.assertEqual(page["total"], 2)
+        message_reader.assert_called_once_with(user_id="u1", session_uuid=None)
+        request_reader.assert_not_called()
 
     def test_get_record_rejects_message_from_another_user(self):
         row = message("foreign", "u2", "assistant", {"route": "local_tool", "sources": [], "steps": []})

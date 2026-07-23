@@ -20,7 +20,8 @@ class RunRecordsApiTest(unittest.TestCase):
             "items": [{"message_uuid": "m1", "runtime": {"route": "local_tool"}}],
             "total": 1,
             "summary": {"total": 1, "success": 1, "failed": 0, "pending_confirmation": 0, "attention": 0},
-            "facets": {"routes": ["local_tool"]},
+            "evaluation": {"total": 1, "success_rate": 1.0, "average_duration_ms": 200},
+            "facets": {"routes": ["local_tool"], "route_stats": [{"route": "local_tool", "count": 1}]},
         }
         with patch("AGI.api.router.RunRecordService.list_records", return_value=page) as list_records:
             response = self.client.get("/agi/runs?status=success&steps=false&q=weather&sort=duration_desc&limit=10")
@@ -29,6 +30,7 @@ class RunRecordsApiTest(unittest.TestCase):
         self.assertEqual(response.json()["data"]["total"], 1)
         self.assertEqual(response.json()["data"]["items"][0]["message_uuid"], "m1")
         self.assertEqual(response.json()["data"]["summary"]["success"], 1)
+        self.assertEqual(response.json()["data"]["evaluation"]["success_rate"], 1.0)
         self.assertEqual(response.json()["data"]["facets"]["routes"], ["local_tool"])
         self.assertEqual(list_records.call_args.kwargs["query"], "weather")
         self.assertEqual(list_records.call_args.kwargs["sort"], "duration_desc")
@@ -45,7 +47,7 @@ class RunRecordsApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
 
     def test_list_accepts_pending_confirmation_status(self):
-        with patch("AGI.api.router.RunRecordService.list_records", return_value={"items": [], "total": 0, "summary": {}, "facets": {}}) as list_records:
+        with patch("AGI.api.router.RunRecordService.list_records", return_value={"items": [], "total": 0, "summary": {}, "evaluation": {}, "facets": {}}) as list_records:
             response = self.client.get("/agi/runs?status=pending_confirmation&attention=true")
 
         self.assertEqual(response.status_code, 200)

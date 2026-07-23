@@ -111,7 +111,12 @@ describe('Sophie API client', () => {
         items: [],
         total: 0,
         summary: { total: 0, success: 0, failed: 0, pending_confirmation: 0, attention: 0 },
-        facets: { routes: [] },
+        evaluation: {
+          total: 0, completed: 0, success: 0, failed: 0, pending_confirmation: 0, attention: 0,
+          success_rate: null, duration_sample_count: 0, average_duration_ms: null, p95_duration_ms: null,
+          source_runs: 0, source_rate: null, step_runs: 0, step_rate: null,
+        },
+        facets: { routes: [], route_stats: [] },
       },
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     vi.stubGlobal('fetch', fetchMock);

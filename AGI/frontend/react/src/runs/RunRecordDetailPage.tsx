@@ -117,7 +117,7 @@ export function RunRecordDetailPage({
   if (error) {
     return (
       <main className="workbench-page">
-        <button className="back-button" type="button" onClick={() => onNavigate('/runs')}><ArrowLeft size={16} />运行记录</button>
+        <button className="back-button" type="button" onClick={() => onNavigate('/runs')}><ArrowLeft size={16} />运行评估</button>
         <div className="inline-error"><CircleAlert size={18} />{error}</div>
       </main>
     );
@@ -134,7 +134,7 @@ export function RunRecordDetailPage({
 
   return (
     <main className="workbench-page run-detail-page">
-      <button className="back-button" type="button" onClick={() => onNavigate('/runs')}><ArrowLeft size={16} />返回运行记录</button>
+      <button className="back-button" type="button" onClick={() => onNavigate('/runs')}><ArrowLeft size={16} />返回运行评估</button>
       <header className="workbench-hero run-detail-hero">
         <div>
           <p className="eyebrow">单次运行 · {record.message_uuid.slice(0, 8)}</p>

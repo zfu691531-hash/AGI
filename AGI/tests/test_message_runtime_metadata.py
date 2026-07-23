@@ -1,6 +1,6 @@
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from AGI.models.db.message import AGIMessage
 from AGI.services.chat_service import AGIChatService
@@ -41,6 +41,26 @@ class MessageRuntimeMetadataTest(unittest.TestCase):
 
         save.assert_called_once_with()
         self.assertEqual(json.loads(message.metadata_json), runtime)
+
+    def test_runtime_candidates_use_one_user_scoped_indexable_query(self):
+        db = Mock()
+        db.execute.return_value = []
+        with (
+            patch.object(AGIMessage, "_ensure_table_exists"),
+            patch.object(AGIMessage, "get_db_connection", return_value=db),
+            patch.object(AGIMessage, "get_table_name_with_db", return_value="agi_messages"),
+        ):
+            rows = AGIMessage.list_runtime_candidates(user_id="u1", session_uuid="s1")
+
+        self.assertEqual(rows, [])
+        db.execute.assert_called_once()
+        sql, params = db.execute.call_args.args
+        self.assertIn("user_id = %s", sql)
+        self.assertIn("role = %s", sql)
+        self.assertIn("session_uuid = %s", sql)
+        self.assertIn("ORDER BY created_at DESC", sql)
+        self.assertEqual(params, ("u1", "assistant", "s1"))
+        self.assertIn("KEY `idx_user_created` (`user_id`, `created_at`)", AGIMessage.create_table_sql)
 
     def test_registry_trace_records_snapshot_and_actual_component_ids(self):
         snapshot = RegistrySnapshot(snapshot_id="snap-1", components=(
