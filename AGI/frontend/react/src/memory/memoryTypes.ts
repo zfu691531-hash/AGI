@@ -1,6 +1,44 @@
 export type MemoryScope = 'sophie_global' | 'agent_private';
-export type MemoryReviewStatus = 'confirmed' | 'provisional' | 'conflicted' | 'superseded';
-export interface MemoryRecord { memory_id:string; user_id:string; scope:MemoryScope; agent_id?:string|null; level:number; memory_type:string; title:string; content:string; status:string; review_status?:MemoryReviewStatus|string|null; importance:number; confidence:number; revision:number; created_at?:string|null; updated_at?:string|null; index_state:Record<string,string>; }
+export type MemoryStatus = 'active' | 'disabled' | 'superseded' | 'deleted';
+export interface MemoryRecord {
+  memory_id:string;
+  user_id:string;
+  scope:MemoryScope;
+  agent_id?:string|null;
+  level:number;
+  memory_type:string;
+  title:string;
+  content:string;
+  status:MemoryStatus;
+  importance:number;
+  confidence:number;
+  source_session_id?:string|null;
+  source_message_id?:string|null;
+  revision:number;
+  created_at?:string|null;
+  updated_at?:string|null;
+  index_state:Record<string,string>;
+}
+export interface MemoryCreateInput {
+  scope?:MemoryScope;
+  agent_id?:string|null;
+  level?:number;
+  memory_type?:string;
+  title?:string;
+  content:string;
+  importance?:number;
+  confidence?:number;
+  source_session_id?:string|null;
+  source_message_id?:string|null;
+}
+export interface MemoryUpdateInput {
+  title?:string;
+  content?:string;
+  memory_type?:string;
+  level?:number;
+  status?:'active'|'disabled';
+  importance?:number;
+}
 export interface MemoryProposal { proposal_id:string; agent_id?:string|null; proposed_content:string; proposed_title:string; proposed_type:string; proposed_level:number; confidence:number; status:string; }
 export interface QueryAnchor { intent?:string; entities?:string[]; relations?:string[]; time?:string|null; goal?:string; memory_types?:string[]; scope?:string; multi_hop?:boolean; [key:string]:unknown; }
 export interface RecallCandidateTrace { memory_id:string; rrf_score?:number; source_ranks?:Record<string,number>; matched_anchors?:string[]; jury_votes?:Record<string,{approve?:boolean; verdict?:string; reason?:string; [key:string]:unknown}>; accepted?:boolean; rejection_reasons?:string[]; }

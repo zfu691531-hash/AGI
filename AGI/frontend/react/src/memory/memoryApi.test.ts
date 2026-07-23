@@ -1,9 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hardForgetMemory, recallMemories } from './memoryApi';
+import { hardForgetMemory, listMemories, recallMemories } from './memoryApi';
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('memory API safety and recall trace endpoints', () => {
+  it('requests an explicit lifecycle status when listing memories', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await listMemories('agent with space', 'disabled');
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/agi/memory/cognitive?status=disabled&agent_id=agent+with+space',
+      expect.any(Object),
+    );
+  });
+
   it('uses the dedicated irreversible hard-forget endpoint', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: { deleted: true, mode: 'hard' } }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);

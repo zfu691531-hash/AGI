@@ -9,8 +9,8 @@ it('exposes functional and anatomical brain regions', () => {
   fireEvent.click(hippocampus);
   expect(onSelect).toHaveBeenCalledWith('episodic');
   expect(screen.getByText('当前认知载体')).toBeInTheDocument();
-  expect(screen.getByText('82%')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /04海马体事件索引82%/ })).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.getByRole('button', { name: /02丘脑信息门控64%/ })).toBeInTheDocument();
+  expect(screen.getAllByText('实际类型：情景、事件、对话')).toHaveLength(2);
+  expect(screen.getByRole('button', { name: /04海马体实际类型：情景、事件、对话3 条/ })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: /02丘脑处理区 · 不单独存储记忆中枢/ })).toHaveAttribute('title', '神经激活 64%');
   expect(screen.getByRole('button', { name: '默认模式网络 · 梦境整理' })).toBeInTheDocument();
 });

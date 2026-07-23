@@ -1,16 +1,5 @@
 import type { CSSProperties, KeyboardEvent } from 'react';
-
-const regions = [
-  { id: 'language', neuralId: 'language', label: '语言网络', detail: 'LLM 语言中枢', description: '理解、叙事化和显式推理，不独自决定记忆。', marker: '01' },
-  { id: 'thalamus', neuralId: 'thalamus', label: '丘脑', detail: '信息门控', description: '按目标、注意、权限与风险动态路由信息。', marker: '02' },
-  { id: 'working', neuralId: 'prefrontal', label: '前额叶', detail: '认知控制', description: '维持当前目标、任务规则和工作空间。', marker: '03' },
-  { id: 'episodic', neuralId: 'hippocampus', label: '海马体', detail: '事件索引', description: '绑定人物、时间、地点和经历线索。', marker: '04' },
-  { id: 'preference', neuralId: 'amygdala', label: '杏仁核', detail: '显著性调制', description: '调节情绪、风险、边界和记忆强度。', marker: '05' },
-  { id: 'basal_ganglia', neuralId: 'basal_ganglia', label: '基底节', detail: '奖励与习惯', description: '根据反馈强化选择、习惯和行动倾向。', marker: '06' },
-  { id: 'procedural', neuralId: 'cerebellum', label: '小脑', detail: '预测误差', description: '比较预期与结果，校正并自动化程序。', marker: '07' },
-  { id: 'semantic', neuralId: 'neocortex', label: '新皮层', detail: '稳定知识', description: '保存逐渐巩固的事实、概念、关系和模式。', marker: '08' },
-  { id: 'dream', neuralId: 'default_mode', label: '默认模式网络', detail: '离线重放', description: '重放、抽象、巩固并缩减弱突触。', marker: '09' },
-];
+import { memoryRegions as regions } from './memoryConfig';
 
 type Props = {
   active: string;
@@ -78,7 +67,7 @@ export function BrainMap({ active, onSelect, counts, activations = {} }: Props) 
               <path className="region-fill" d="M106 199C94 143 133 89 193 80C225 36 300 29 352 59C370 83 375 119 361 148C332 174 317 207 319 249C270 273 211 279 160 258C136 248 119 227 106 199Z" />
               <path className="region-boundary" d="M352 59C370 83 375 119 361 148C332 174 317 207 319 249C270 273 211 279 160 258" />
             </g>
-            <g {...regionProps('semantic', '颞叶 · 语义记忆')}>
+            <g {...regionProps('semantic', '新皮层 · 事实与关系')}>
               <path className="region-fill" d="M122 342C89 324 78 286 91 250C111 258 134 261 160 258C211 279 270 273 319 249C361 248 393 271 412 306C389 346 349 374 298 382C249 390 199 377 158 399C128 390 109 370 122 342Z" />
               <path className="region-boundary" d="M91 250C111 258 134 261 160 258M319 249C361 248 393 271 412 306C389 346 349 374 298 382C249 390 199 377 158 399" />
             </g>
@@ -156,24 +145,26 @@ export function BrainMap({ active, onSelect, counts, activations = {} }: Props) 
             </g>
 
             <g className="brain-callout callout-working" aria-hidden="true"><path d="M181 168L111 141H47" /><circle cx="181" cy="168" r="4" /><text x="47" y="129">前额叶</text><text className="callout-detail" x="47" y="149">WORKING</text></g>
-            <g className="brain-callout callout-semantic" aria-hidden="true"><path d="M205 335L111 354H47" /><circle cx="205" cy="335" r="4" /><text x="47" y="342">颞叶</text><text className="callout-detail" x="47" y="362">SEMANTIC</text></g>
+            <g className="brain-callout callout-semantic" aria-hidden="true"><path d="M205 335L111 354H47" /><circle cx="205" cy="335" r="4" /><text x="47" y="342">新皮层</text><text className="callout-detail" x="47" y="362">NEOCORTEX</text></g>
             <g className="brain-callout callout-dream" aria-hidden="true"><path d="M473 154L558 111H684" /><circle cx="473" cy="154" r="4" /><text x="684" y="99" textAnchor="end">默认模式网络</text><text className="callout-detail" x="684" y="119" textAnchor="end">DREAM NETWORK</text></g>
             <g className="brain-callout callout-procedural" aria-hidden="true"><path d="M558 380L625 418H704" /><circle cx="558" cy="380" r="4" /><text x="704" y="406" textAnchor="end">小脑</text><text className="callout-detail" x="704" y="426" textAnchor="end">PROCEDURAL</text></g>
           </svg>
           <div className="brain-selection-readout" aria-live="polite">
             <span>{selected.marker}</span>
             <div><small>当前认知载体</small><strong>{selected.label}</strong></div>
-            <p>{selected.description}</p>
-            <b>{Math.round((activations[selected.neuralId] || 0) * 100)}<small>% 激活</small></b>
+            <p>{selected.description}<small>{selected.mapping}</small></p>
+            <b>{counts[selected.id] || 0}<small>{selected.processorOnly ? '处理区' : ' 条记忆'}</small></b>
           </div>
         </div>
         <nav className="brain-region-list" aria-label="记忆脑区索引">
           <p>认知索引 <span>{regions.length.toString().padStart(2, '0')}</span></p>
           {regions.map(region => (
-            <button key={region.id} className={active === region.id ? 'active' : ''} onClick={() => onSelect(region.id)} aria-pressed={active === region.id}>
+            <button key={region.id} className={active === region.id ? 'active' : ''} onClick={() => onSelect(region.id)} aria-pressed={active === region.id} title={`神经激活 ${Math.round((activations[region.neuralId] || 0) * 100)}%`}>
               <span className="region-index">{region.marker}</span>
-              <span className="region-copy"><strong>{region.label}</strong><small>{region.detail}</small></span>
-              <span className="region-count">{Math.round((activations[region.neuralId] || 0) * 100)}%</span>
+              <span className="region-copy"><strong>{region.label}</strong><small>{region.mapping}</small></span>
+              <span className="region-count" title={`神经激活 ${Math.round((activations[region.neuralId] || 0) * 100)}%`}>
+                {region.processorOnly ? '中枢' : `${counts[region.id] || 0} 条`}
+              </span>
             </button>
           ))}
         </nav>

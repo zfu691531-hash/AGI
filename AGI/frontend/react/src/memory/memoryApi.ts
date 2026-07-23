@@ -1,11 +1,15 @@
 import { normalizeApiError } from '../api/client';
-import type { DreamResult, MemoryProposal, MemoryRecord, NeuralSnapshot, OkfBundle, RecallResult } from './memoryTypes';
+import type { DreamResult, MemoryCreateInput, MemoryProposal, MemoryRecord, MemoryUpdateInput, NeuralSnapshot, OkfBundle, RecallResult } from './memoryTypes';
 async function call<T>(path:string, init?:RequestInit):Promise<T>{const response=await fetch(path,{...init,headers:{'Content-Type':'application/json',...(init?.headers||{})}});if(!response.ok)throw new Error(await normalizeApiError(response));return ((await response.json()) as {data:T}).data;}
 const base='/agi/memory/cognitive';
-export const listMemories=(agentId?:string)=>call<MemoryRecord[]>(`${base}${agentId?`?agent_id=${encodeURIComponent(agentId)}`:''}`);
+export const listMemories=(agentId?:string,status:'active'|'disabled'='active')=>{
+ const params=new URLSearchParams({status});
+ if(agentId)params.set('agent_id',agentId);
+ return call<MemoryRecord[]>(`${base}?${params.toString()}`);
+};
 export const bootstrapMemories=(agentId?:string)=>call<MemoryRecord[]>(`${base}/bootstrap${agentId?`?agent_id=${encodeURIComponent(agentId)}`:''}`,{method:'POST'});
-export const createMemory=(data:Partial<MemoryRecord>&{content:string})=>call<MemoryRecord>(base,{method:'POST',body:JSON.stringify(data)});
-export const updateMemory=(id:string,data:Partial<MemoryRecord>)=>call<MemoryRecord>(`${base}/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify(data)});
+export const createMemory=(data:MemoryCreateInput)=>call<MemoryRecord>(base,{method:'POST',body:JSON.stringify(data)});
+export const updateMemory=(id:string,data:MemoryUpdateInput)=>call<MemoryRecord>(`${base}/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify(data)});
 export const deleteMemory=(id:string)=>call<{deleted:boolean}>(`${base}/${encodeURIComponent(id)}`,{method:'DELETE'});
 export const hardForgetMemory=(id:string)=>call<{forgotten:true;mode:'hard';receipt_id?:string;cleanup?:Record<string,unknown>}>(`${base}/${encodeURIComponent(id)}/hard`,{method:'DELETE'});
 export const listProposals=(agentId?:string)=>call<MemoryProposal[]>(`${base}/proposals/pending${agentId?`?agent_id=${encodeURIComponent(agentId)}`:''}`);
