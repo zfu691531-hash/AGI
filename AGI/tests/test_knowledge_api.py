@@ -4,14 +4,20 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from AGI.api.dependencies import get_sophie_local_user_id
-from Sophie.knowledge.schemas import KnowledgeChunkRead, KnowledgeDocumentRead
+from Sophie.knowledge.schemas import KnowledgeBaseRead, KnowledgeChunkRead, KnowledgeDocumentRead
 
 
 class FakeKnowledgeService:
     uploaded = None
+    create_error = None
 
     def list_bases(self, user_id):
         return []
+
+    def create_base(self, user_id, request):
+        if self.create_error:
+            raise self.create_error
+        return KnowledgeBaseRead(knowledge_base_id="kb-new", name=request.name)
 
     def upload_document(self, user_id, knowledge_base_id, filename, content, mime_type):
         self.uploaded = (user_id, knowledge_base_id, filename, content, mime_type)
@@ -57,6 +63,25 @@ def test_knowledge_upload_is_async_and_base64_is_validated():
     assert invalid.json()["detail"] == "invalid_base64_content"
 
 
+def test_knowledge_create_normalizes_input_and_returns_created_contract():
+    api, _ = client()
+    response = api.post("/agi/knowledge-bases", json={"name": "  产品资料  "})
+
+    assert response.status_code == 201
+    assert response.json()["data"]["knowledge_base_id"] == "kb-new"
+    assert response.json()["data"]["name"] == "产品资料"
+
+
+def test_knowledge_create_translates_persistence_failure_to_recoverable_response():
+    api, service = client()
+    service.create_error = RuntimeError("knowledge_base_write_failed")
+
+    response = api.post("/agi/knowledge-bases", json={"name": "产品资料"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "knowledge_base_write_failed"
+
+
 def test_knowledge_chunk_preview_is_scoped_under_base_and_document():
     api, _ = client()
     response = api.get("/agi/knowledge-bases/kb-1/documents/doc-1/chunks")
@@ -79,3 +104,28 @@ def test_knowledge_router_exposes_management_lifecycle():
         ("GET", "/agi/knowledge-bases/{knowledge_base_id}/documents/{document_id}/chunks"),
         ("POST", "/agi/knowledge-bases/{knowledge_base_id}/documents/{document_id}/retry"),
     } <= registered
+
+
+def test_agent_binding_routes_translate_persistence_failures():
+    from AGI.api.agent_router import get_knowledge_service, router
+
+    class FailingBindingService:
+        def bind(self, user_id, agent_id, knowledge_base_id):
+            raise RuntimeError("knowledge_binding_write_failed")
+
+        def unbind(self, user_id, agent_id, knowledge_base_id):
+            raise RuntimeError("knowledge_binding_write_failed")
+
+    app = FastAPI()
+    app.include_router(router, prefix="/agi")
+    app.dependency_overrides[get_sophie_local_user_id] = lambda: "local-user"
+    app.dependency_overrides[get_knowledge_service] = FailingBindingService
+    api = TestClient(app)
+
+    bound = api.put("/agi/agents/agent-1/knowledge-bases/kb-1")
+    unbound = api.delete("/agi/agents/agent-1/knowledge-bases/kb-1")
+
+    assert bound.status_code == 503
+    assert bound.json()["detail"] == "knowledge_binding_write_failed"
+    assert unbound.status_code == 503
+    assert unbound.json()["detail"] == "knowledge_binding_write_failed"

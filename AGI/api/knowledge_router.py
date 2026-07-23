@@ -31,6 +31,8 @@ def _translate(exc: Exception):
         raise HTTPException(404, str(exc)) from exc
     if isinstance(exc, ValueError):
         raise HTTPException(422, str(exc)) from exc
+    if isinstance(exc, RuntimeError):
+        raise HTTPException(503, str(exc)) from exc
     raise exc
 
 
@@ -39,9 +41,12 @@ def list_knowledge_bases(user_id: str = Depends(get_sophie_local_user_id), servi
     return {"data": [item.model_dump() for item in service.list_bases(user_id)]}
 
 
-@router.post("")
+@router.post("", status_code=201)
 def create_knowledge_base(request: KnowledgeBaseCreate, user_id: str = Depends(get_sophie_local_user_id), service: KnowledgeService = Depends(get_knowledge_service)):
-    return {"data": service.create_base(user_id, request).model_dump()}
+    try:
+        return {"data": service.create_base(user_id, request).model_dump()}
+    except Exception as exc:
+        _translate(exc)
 
 
 @router.get("/{knowledge_base_id}")

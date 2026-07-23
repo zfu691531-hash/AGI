@@ -212,7 +212,8 @@ class KnowledgeService:
             raise LookupError("agent_not_found")
         row = AGIAgentKnowledgeBinding.find_one_by(user_id=user_id, agent_id=agent_id, knowledge_base_id=knowledge_base_id)
         if row:
-            row.update(enabled=1)
+            if not row.update(enabled=1):
+                raise RuntimeError("knowledge_binding_write_failed")
         else:
             row = AGIAgentKnowledgeBinding(user_id=user_id, agent_id=agent_id, knowledge_base_id=knowledge_base_id)
             if row.save() < 0:
@@ -221,8 +222,8 @@ class KnowledgeService:
 
     def unbind(self, user_id: str, agent_id: str, knowledge_base_id: str) -> None:
         row = AGIAgentKnowledgeBinding.find_one_by(user_id=user_id, agent_id=agent_id, knowledge_base_id=knowledge_base_id)
-        if row:
-            row.update(enabled=0)
+        if row and not row.update(enabled=0):
+            raise RuntimeError("knowledge_binding_write_failed")
 
     def bindings_for_agent(self, user_id: str, agent_id: str) -> list[KnowledgeBindingRead]:
         return [self._binding_read(row) for row in self.store.bindings_for_agent(user_id, agent_id) if row.enabled]

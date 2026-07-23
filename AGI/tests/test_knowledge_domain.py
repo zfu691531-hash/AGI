@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from Sophie.knowledge.processor import StructureAwareChunker
 from Sophie.knowledge.retrieval import AgentKnowledgeRuntime, KnowledgeRetriever
 from Sophie.knowledge.schemas import KnowledgeBaseCreate, KnowledgeCitation, RetrievalResult
+from Sophie.knowledge.service import KnowledgeService
 from Sophie.knowledge.storage import LocalKnowledgeStorage
 
 
@@ -74,3 +75,25 @@ def test_missing_optional_reranker_is_not_a_degradation(monkeypatch):
     assert len(result.citations) == 1
     assert result.degraded is False
     assert result.degradation_reason is None
+
+
+def test_existing_agent_binding_reports_a_failed_persistence_update(monkeypatch):
+    base = type("Base", (), {"lifecycle_status": "active"})()
+    store = type("Store", (), {"get_base": lambda self, user_id, knowledge_base_id: base})()
+    binding = type("Binding", (), {
+        "binding_id": "binding-1", "agent_id": "agent-1", "knowledge_base_id": "kb-1",
+        "enabled": 0, "update": lambda self, **fields: False,
+    })()
+    monkeypatch.setattr("Sophie.knowledge.service.AGIAgentProfile.find_one_by", lambda **_: object())
+    monkeypatch.setattr("Sophie.knowledge.service.AGIAgentKnowledgeBinding.find_one_by", lambda **_: binding)
+
+    with pytest.raises(RuntimeError, match="knowledge_binding_write_failed"):
+        KnowledgeService(store=store).bind("user", "agent-1", "kb-1")
+
+
+def test_agent_unbinding_reports_a_failed_persistence_update(monkeypatch):
+    binding = type("Binding", (), {"update": lambda self, **fields: False})()
+    monkeypatch.setattr("Sophie.knowledge.service.AGIAgentKnowledgeBinding.find_one_by", lambda **_: binding)
+
+    with pytest.raises(RuntimeError, match="knowledge_binding_write_failed"):
+        KnowledgeService().unbind("user", "agent-1", "kb-1")

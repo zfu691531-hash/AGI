@@ -128,9 +128,14 @@ def bind_agent_knowledge_base(agent_id: str, knowledge_base_id: str, user_id: st
         return {"data": service.bind(user_id, agent_id, knowledge_base_id).model_dump()}
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 @router.delete("/{agent_id}/knowledge-bases/{knowledge_base_id}")
 def unbind_agent_knowledge_base(agent_id: str, knowledge_base_id: str, user_id: str = Depends(get_sophie_local_user_id), service: KnowledgeService = Depends(get_knowledge_service)):
-    service.unbind(user_id, agent_id, knowledge_base_id)
-    return {"data": {"deleted": True}}
+    try:
+        service.unbind(user_id, agent_id, knowledge_base_id)
+        return {"data": {"deleted": True}}
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
