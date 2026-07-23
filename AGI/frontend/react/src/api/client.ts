@@ -4,6 +4,10 @@ import type {
   AnswerRuntime,
   AuthUser,
   DocumentRecord,
+  Dataset,
+  DatasetJob,
+  DatasetPurpose,
+  DatasetSource,
   DrawingTask,
   Message,
   ModelProviderId,
@@ -409,6 +413,46 @@ export async function createTask(body: { title: string; next_step?: string }) {
 
 export async function updateTask(taskUuid: string, body: { status: Task['status'] | 'dismissed'; next_step?: string; failure_reason?: string }) {
   const res = await request<ApiEnvelope<Task>>(`/agi/tasks/${encodeURIComponent(taskUuid)}`, { method: 'PATCH', body: JSON.stringify(body) });
+  return res.data;
+}
+
+export async function listDatasets() {
+  const res = await request<ApiEnvelope<Dataset[]>>('/agi/datasets');
+  return res.data;
+}
+
+export async function getDataset(datasetUuid: string) {
+  const res = await request<ApiEnvelope<Dataset>>(`/agi/datasets/${encodeURIComponent(datasetUuid)}`);
+  return res.data;
+}
+
+export async function importDataset(body: {
+  name: string;
+  description?: string;
+  purpose: DatasetPurpose;
+  source_type: DatasetSource;
+  source_uri?: string;
+  data_format?: 'jsonl' | 'json' | 'csv';
+  content?: string;
+  tags?: string[];
+}) {
+  const res = await request<ApiEnvelope<Dataset>>('/agi/datasets/import', { method: 'POST', body: JSON.stringify(body) });
+  return res.data;
+}
+
+export async function deleteDataset(datasetUuid: string) {
+  const res = await request<ApiEnvelope<{ deleted: boolean; dataset_uuid: string }>>(`/agi/datasets/${encodeURIComponent(datasetUuid)}`, { method: 'DELETE' });
+  return res.data;
+}
+
+export async function createDatasetJob(datasetUuid: string, body: {
+  kind: DatasetJob['kind'];
+  target_id?: string;
+  model?: string;
+  train_split?: number;
+  metric?: string;
+}) {
+  const res = await request<ApiEnvelope<DatasetJob>>(`/agi/datasets/${encodeURIComponent(datasetUuid)}/jobs`, { method: 'POST', body: JSON.stringify(body) });
   return res.data;
 }
 

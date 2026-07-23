@@ -10,6 +10,7 @@ export type SophieRoute =
   | { kind: 'component-detail'; componentType: string; componentId: string }
   | { kind: 'component-history'; componentType: string; componentId: string }
   | { kind: 'tasks' }
+  | { kind: 'datasets' }
   | { kind: 'runs' }
   | { kind: 'run-detail'; messageId: string }
   | { kind: 'settings' }
@@ -21,6 +22,7 @@ export function parseSophieRoute(pathname: string): SophieRoute {
   const segments = pathname.split('/').filter(Boolean);
   if (segments.length === 0) return { kind: 'chat' };
   if (segments.length === 1 && segments[0] === 'tasks') return { kind: 'tasks' };
+  if (segments.length === 1 && segments[0] === 'datasets') return { kind: 'datasets' };
   if (segments.length === 1 && segments[0] === 'runs') return { kind: 'runs' };
   if (segments.length === 2 && segments[0] === 'runs') return { kind: 'run-detail', messageId: segments[1] };
   if (segments.length === 1 && segments[0] === 'settings') return { kind: 'settings' };

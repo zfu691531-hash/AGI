@@ -364,6 +364,66 @@ export interface Task {
   created_at?: string;
 }
 
+export type DatasetPurpose = 'fine_tuning' | 'evaluation' | 'both';
+export type DatasetSource = 'manual' | 'file' | 'huggingface' | 'github' | 'url';
+
+export interface DatasetSample {
+  sample_uuid: string;
+  sample_index: number;
+  content: Record<string, unknown>;
+  validation_status: 'valid' | 'warning';
+  validation_issue?: string;
+}
+
+export interface DatasetJob {
+  job_uuid: string;
+  dataset_uuid: string;
+  kind: 'fine_tuning' | 'agent_evaluation';
+  status: 'waiting_for_executor' | 'queued' | 'running' | 'completed' | 'failed';
+  target_id?: string;
+  config: {
+    dataset_sha256?: string;
+    sample_count?: number;
+    warning_count?: number;
+    model?: string;
+    train_split?: number;
+    metric?: string;
+    result_contract?: Record<string, unknown>;
+  };
+  run_message_uuid?: string;
+  next_step: string;
+  created_at?: string;
+}
+
+export interface Dataset {
+  dataset_uuid: string;
+  name: string;
+  description: string;
+  purpose: DatasetPurpose;
+  source_type: DatasetSource;
+  source_uri?: string;
+  data_format: 'jsonl' | 'json' | 'csv';
+  status: 'ready' | 'importing' | 'failed';
+  sample_count: number;
+  valid_count: number;
+  warning_count: number;
+  token_estimate: number;
+  content_sha256?: string;
+  schema: Record<string, string>;
+  tags: string[];
+  source_audit: {
+    importer?: string;
+    imported_at?: string;
+    requested_uri?: string;
+    resolved_uri?: string;
+    content_bytes?: number;
+  };
+  samples?: DatasetSample[];
+  jobs?: DatasetJob[];
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface SophieSettingsValues {
   answer_density: 'brief' | 'balanced' | 'detailed';
   network_policy: 'ask_when_realtime' | 'allow_realtime' | 'block_realtime';

@@ -15,6 +15,7 @@ export function SophieTopbar({ currentPath, runtimeOnline, onNavigate }: Props) 
     { label: '组件库', path: '/components' },
     { label: '知识库', path: '/knowledge' },
     { label: '记忆', path: '/memory' },
+    { label: '数据集', path: '/datasets' },
     { label: '运行评估', path: '/runs' },
     { label: '设置', path: '/settings' },
   ];

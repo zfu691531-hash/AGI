@@ -17,6 +17,7 @@ import { RunRecordDetailPage } from './runs/RunRecordDetailPage';
 import { RunRecordsPage } from './runs/RunRecordsPage';
 import { SettingsWorkbench } from './settings/SettingsWorkbench';
 import { MemoryBrainPage } from './memory/MemoryBrainPage';
+import { DatasetWorkbench } from './datasets/DatasetWorkbench';
 import { navigateSophie, parseSophieRoute } from './navigation/sophieRoute';
 import type { AGICapabilities, ChatAnswer, Message, StreamChatRequest, VoiceInputDraft } from './types';
 import { KnowledgeBaseListPage } from './knowledge/KnowledgeBaseListPage';
@@ -279,6 +280,7 @@ export default function App() {
           </form>
         </div>
         {route.kind === 'tasks' && <TaskWorkbench />}
+        {route.kind === 'datasets' && <DatasetWorkbench onNavigate={navigateSophie} />}
         {route.kind === 'runs' && <RunRecordsPage currentSessionId={activeSessionId} onNavigate={navigateSophie} />}
         {route.kind === 'run-detail' && <RunRecordDetailPage messageId={route.messageId} onNavigate={navigateSophie} />}
         {route.kind === 'settings' && <SettingsWorkbench onNavigate={navigateSophie} />}

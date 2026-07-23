@@ -17,6 +17,7 @@ describe('parseSophieRoute', () => {
     ['/agent/components/prompt/default-chat', { kind: 'component-detail', componentType: 'prompt', componentId: 'default-chat' }],
     ['/agent/components/prompt/chinese-writing/history', { kind: 'component-history', componentType: 'prompt', componentId: 'chinese-writing' }],
     ['/tasks', { kind: 'tasks' }],
+    ['/datasets', { kind: 'datasets' }],
     ['/runs', { kind: 'runs' }],
     ['/runs/message-1', { kind: 'run-detail', messageId: 'message-1' }],
     ['/settings', { kind: 'settings' }],

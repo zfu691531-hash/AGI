@@ -21,6 +21,8 @@ from AGI.models.db.cognitive_memory import AGIMemorySessionScope
 from AGI.models.db.skill import AGISkillRun
 from AGI.models.schemas import (
     ChatRequest,
+    DatasetImportRequest,
+    DatasetJobCreateRequest,
     DocumentUploadRequest,
     DrawingRequest,
     NoteCreateRequest,
@@ -32,6 +34,7 @@ from AGI.models.schemas import (
 from AGI.services.chat_service import AGIChatService
 from AGI.services.capability_service import build_capabilities
 from AGI.services.document_service import AGIDocumentService
+from AGI.services.dataset_service import AGIDatasetService, DatasetImportError
 from AGI.services.drawing_service import AGIDrawingService
 from AGI.services.memory_service import AGIMemoryService
 from AGI.services.note_service import AGINoteService
@@ -127,6 +130,82 @@ def list_document_chunks(
     limit: int = Query(200, ge=1, le=500),
 ):
     return {"data": AGIDocumentService().list_chunks(user_id=user_id, document_uuid=document_uuid, limit=limit)}
+
+
+@router.post("/datasets/import")
+def import_dataset(req: DatasetImportRequest, user_id: str = Depends(get_sophie_local_user_id)):
+    try:
+        data = AGIDatasetService().import_dataset(
+            user_id=user_id,
+            name=req.name,
+            description=req.description,
+            purpose=req.purpose,
+            source_type=req.source_type,
+            source_uri=req.source_uri,
+            data_format=req.data_format,
+            content=req.content,
+            tags=req.tags,
+        )
+    except DatasetImportError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"data": data}
+
+
+@router.get("/datasets")
+def list_datasets(
+    user_id: str = Depends(get_sophie_local_user_id),
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    return {"data": AGIDatasetService().list_datasets(user_id=user_id, limit=limit, offset=offset)}
+
+
+@router.get("/datasets/{dataset_uuid}")
+def get_dataset(
+    dataset_uuid: str,
+    user_id: str = Depends(get_sophie_local_user_id),
+    sample_limit: int = Query(50, ge=1, le=200),
+    sample_offset: int = Query(0, ge=0),
+):
+    data = AGIDatasetService().get_dataset(
+        user_id=user_id,
+        dataset_uuid=dataset_uuid,
+        sample_limit=sample_limit,
+        sample_offset=sample_offset,
+    )
+    if data is None:
+        raise HTTPException(status_code=404, detail="数据集不存在")
+    return {"data": data}
+
+
+@router.delete("/datasets/{dataset_uuid}")
+def delete_dataset(dataset_uuid: str, user_id: str = Depends(get_sophie_local_user_id)):
+    if not AGIDatasetService().delete_dataset(user_id=user_id, dataset_uuid=dataset_uuid):
+        raise HTTPException(status_code=404, detail="数据集不存在")
+    return {"data": {"deleted": True, "dataset_uuid": dataset_uuid}}
+
+
+@router.post("/datasets/{dataset_uuid}/jobs")
+def create_dataset_job(
+    dataset_uuid: str,
+    req: DatasetJobCreateRequest,
+    user_id: str = Depends(get_sophie_local_user_id),
+):
+    try:
+        data = AGIDatasetService().create_job(
+            user_id=user_id,
+            dataset_uuid=dataset_uuid,
+            kind=req.kind,
+            target_id=req.target_id,
+            model=req.model,
+            train_split=req.train_split,
+            metric=req.metric,
+        )
+    except DatasetImportError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if data is None:
+        raise HTTPException(status_code=404, detail="数据集不存在")
+    return {"data": data}
 
 
 @router.post("/notes")

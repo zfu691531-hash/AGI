@@ -74,6 +74,25 @@ class TaskUpdateRequest(BaseModel):
     failure_reason: Optional[str] = Field(None, max_length=1000)
 
 
+class DatasetImportRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    description: Optional[str] = Field(None, max_length=2000)
+    purpose: Literal["fine_tuning", "evaluation", "both"] = "both"
+    source_type: Literal["manual", "file", "huggingface", "github", "url"] = "manual"
+    source_uri: Optional[str] = Field(None, max_length=2000)
+    data_format: Optional[Literal["jsonl", "json", "csv"]] = None
+    content: Optional[str] = None
+    tags: List[str] = Field(default_factory=list)
+
+
+class DatasetJobCreateRequest(BaseModel):
+    kind: Literal["fine_tuning", "agent_evaluation"]
+    target_id: Optional[str] = Field(None, max_length=255)
+    model: Optional[str] = Field(None, max_length=255)
+    train_split: float = Field(0.9, gt=0.0, lt=1.0)
+    metric: Optional[str] = Field(None, max_length=100)
+
+
 class ShortMemoryMessage(BaseModel):
     role: str
     content: str
