@@ -5,6 +5,7 @@ import App from './App';
 
 const api = vi.hoisted(() => ({
   listSessions: vi.fn(), createSession: vi.fn(), listMessages: vi.fn(), streamChat: vi.fn(), getSophieSettings: vi.fn(), getCapabilities: vi.fn(),
+  getSophieDiagnostics: vi.fn(), listModelProviders: vi.fn(), saveModelProvider: vi.fn(), saveSophieSettings: vi.fn(), testModelProvider: vi.fn(),
 }));
 const agentApi = vi.hoisted(() => ({ listAgents: vi.fn() }));
 

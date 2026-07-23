@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 
 class SophieSettings(BaseModel):
@@ -34,6 +34,75 @@ class SophieSettingsUpdate(BaseModel):
     desktop_permission_mode: Literal["unset", "auto_read_write", "confirm_writes", "confirm_all"] | None = None
     notifications: Literal["off", "on"] | None = None
     data_retention: Literal["standard", "minimal"] | None = None
+
+
+ModelProviderId = Literal["qwen", "deepseek", "ollama"]
+CredentialSource = Literal["project_env", "process_environment", "not_configured", "not_required"]
+
+
+class ModelProviderSettings(BaseModel):
+    id: ModelProviderId
+    label: str
+    description: str
+    base_url: str
+    model: str
+    editable: bool
+    testable: bool = True
+    api_key_supported: bool
+    api_key_configured: bool
+    api_key_hint: str | None = None
+    credential_source: CredentialSource
+    process_managed_fields: list[Literal["base_url", "model", "api_key"]] = Field(default_factory=list)
+    storage_location: str
+    effective_scope: str
+    restart_required: bool = False
+
+
+class ModelProviderUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    base_url: str = Field(min_length=1, max_length=512)
+    model: str = Field(min_length=1, max_length=128)
+    api_key_action: Literal["keep", "replace", "clear"] = "keep"
+    api_key: SecretStr | None = None
+
+    @field_validator("api_key", mode="before")
+    @classmethod
+    def protect_malformed_secret_input(cls, value):
+        if value is None or isinstance(value, SecretStr):
+            return value
+        return SecretStr(value) if isinstance(value, str) else SecretStr("")
+
+
+class ModelProviderTestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    base_url: str | None = Field(default=None, min_length=1, max_length=512)
+    model: str | None = Field(default=None, min_length=1, max_length=128)
+    api_key: SecretStr | None = None
+
+    @field_validator("api_key", mode="before")
+    @classmethod
+    def protect_malformed_secret_input(cls, value):
+        if value is None or isinstance(value, SecretStr):
+            return value
+        return SecretStr(value) if isinstance(value, str) else SecretStr("")
+
+
+class ModelProviderTestResult(BaseModel):
+    provider_id: ModelProviderId
+    ok: bool
+    code: Literal[
+        "connected",
+        "rate_limited",
+        "not_configured",
+        "unauthorized",
+        "unreachable",
+        "invalid_configuration",
+        "service_error",
+    ]
+    message: str
+    duration_ms: int
 
 
 SAFE_DEFAULT_SETTINGS = SophieSettings()

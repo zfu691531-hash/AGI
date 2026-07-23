@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { listRunRecords, listSessions, normalizeApiError, streamChat } from './client';
+import {
+  listModelProviders,
+  listRunRecords,
+  listSessions,
+  normalizeApiError,
+  saveModelProvider,
+  streamChat,
+  testModelProvider,
+} from './client';
 
 function streamResponse(chunks: string[], status = 200) {
   const encoder = new TextEncoder();
@@ -127,5 +135,36 @@ describe('Sophie API client', () => {
       limit: '30',
       offset: '0',
     });
+  });
+
+  it('uses separate write and connection-test contracts for model credentials', async () => {
+    const provider = {
+      id: 'qwen', label: 'Qwen', description: '', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      model: 'qwen3-max', editable: true, testable: true, api_key_supported: true, api_key_configured: true,
+      credential_source: 'project_env', process_managed_fields: [], storage_location: '.env', effective_scope: 'restart', restart_required: true,
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [provider] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: provider }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: {
+        provider_id: 'qwen', ok: true, code: 'connected', message: '连接成功', duration_ms: 12,
+      } }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await listModelProviders();
+    await saveModelProvider('qwen', {
+      base_url: provider.base_url,
+      model: provider.model,
+      api_key_action: 'replace',
+      api_key: 'sk-one-time-input',
+    });
+    await testModelProvider('qwen', { api_key: 'sk-test-only' });
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/sophie/settings/model-providers');
+    expect(fetchMock.mock.calls[1][0]).toBe('/sophie/settings/model-providers/qwen');
+    expect(fetchMock.mock.calls[1][1].method).toBe('PUT');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ api_key_action: 'replace', api_key: 'sk-one-time-input' });
+    expect(fetchMock.mock.calls[2][0]).toBe('/sophie/settings/model-providers/qwen/test');
+    expect(fetchMock.mock.calls[2][1].method).toBe('POST');
   });
 });

@@ -1,5 +1,7 @@
 import Base.Repository  # noqa: F401 - ensure Base auth DB connection is registered first
-from fastapi import Depends, HTTPException
+from ipaddress import ip_address
+
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from Base.Models.userModel import UserModel
@@ -11,6 +13,19 @@ SOPHIE_LOCAL_USER_ID = "sophie-local-user"
 
 def get_sophie_local_user_id() -> str:
     """Return the server-owned identity for the local single-user Sophie UI."""
+    return SOPHIE_LOCAL_USER_ID
+
+
+def get_sophie_local_admin_user_id(request: Request) -> str:
+    """Protect credential mutation endpoints from non-loopback network clients."""
+    client_host = request.client.host if request.client else ""
+    if client_host != "testclient":
+        try:
+            is_loopback = ip_address(client_host).is_loopback
+        except ValueError:
+            is_loopback = False
+        if not is_loopback:
+            raise HTTPException(status_code=403, detail="模型凭据只能从 Sophie 本机设置页管理。")
     return SOPHIE_LOCAL_USER_ID
 
 

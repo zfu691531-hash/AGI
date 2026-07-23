@@ -352,3 +352,35 @@ export interface SophieSettingsValues {
   data_retention: 'standard' | 'minimal';
 }
 export interface SophieSettingsResponse { settings: SophieSettingsValues; source: 'persisted' | 'fallback'; capabilities: Record<string, { status: 'active' | 'planned'; message: string }>; }
+
+export type ModelProviderId = 'qwen' | 'deepseek' | 'ollama';
+export interface ModelProviderSettings {
+  id: ModelProviderId;
+  label: string;
+  description: string;
+  base_url: string;
+  model: string;
+  editable: boolean;
+  testable: boolean;
+  api_key_supported: boolean;
+  api_key_configured: boolean;
+  api_key_hint?: string | null;
+  credential_source: 'project_env' | 'process_environment' | 'not_configured' | 'not_required';
+  process_managed_fields: Array<'base_url' | 'model' | 'api_key'>;
+  storage_location: string;
+  effective_scope: string;
+  restart_required: boolean;
+}
+export interface ModelProviderUpdate {
+  base_url: string;
+  model: string;
+  api_key_action?: 'keep' | 'replace' | 'clear';
+  api_key?: string;
+}
+export interface ModelProviderTestResult {
+  provider_id: ModelProviderId;
+  ok: boolean;
+  code: 'connected' | 'rate_limited' | 'not_configured' | 'unauthorized' | 'unreachable' | 'invalid_configuration' | 'service_error';
+  message: string;
+  duration_ms: number;
+}

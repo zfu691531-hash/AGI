@@ -6,6 +6,10 @@ import type {
   DocumentRecord,
   DrawingTask,
   Message,
+  ModelProviderId,
+  ModelProviderSettings,
+  ModelProviderTestResult,
+  ModelProviderUpdate,
   Note,
   RecalledMemory,
   RunRecord,
@@ -415,5 +419,26 @@ export async function getSophieSettings() {
 
 export async function saveSophieSettings(body: Partial<SophieSettingsValues>) {
   const res = await request<ApiEnvelope<SophieSettingsResponse>>('/sophie/settings', { method: 'PUT', body: JSON.stringify(body) });
+  return res.data;
+}
+
+export async function listModelProviders() {
+  const res = await request<ApiEnvelope<ModelProviderSettings[]>>('/sophie/settings/model-providers');
+  return res.data;
+}
+
+export async function saveModelProvider(providerId: ModelProviderId, body: ModelProviderUpdate) {
+  const res = await request<ApiEnvelope<ModelProviderSettings>>(`/sophie/settings/model-providers/${providerId}`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  });
+  return res.data;
+}
+
+export async function testModelProvider(providerId: ModelProviderId, body: { base_url?: string; model?: string; api_key?: string }) {
+  const res = await request<ApiEnvelope<ModelProviderTestResult>>(`/sophie/settings/model-providers/${providerId}/test`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
   return res.data;
 }
