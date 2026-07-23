@@ -62,3 +62,19 @@ describe('Agent workbench layout contract', () => {
     expect(colors.filter((color: string) => !approved.has(color))).toEqual([]);
   });
 });
+
+describe('Sophie Studio page action contract', () => {
+  it('reserves a normal-flow toolbar instead of absolutely covering page actions', () => {
+    expect(c2Styles).toMatch(/\.sophie-studio-toolbar\s*\{[^}]*display:\s*flex;[^}]*justify-content:\s*flex-end;/s);
+    expect(c2Styles).toMatch(/\.sophie-studio-workspace>\.agent-page\s*\{[^}]*padding-top:\s*20px(?:;|})/s);
+    expect(c2Styles).not.toMatch(/\.sophie-studio-entry\s*\{[^}]*position:\s*absolute;/s);
+    expect(c2Styles).not.toMatch(/\.registry-collection-heading,[^{]*\{[^}]*padding-right:/s);
+  });
+
+  it('keeps the narrow-screen panel above content and inside device safe areas', () => {
+    expect(c2Styles).toMatch(/@media\(max-width:900px\)[\s\S]*\.sophie-studio-panel\s*\{[^}]*position:\s*fixed;[^}]*z-index:\s*20;[^}]*safe-area-inset-top/s);
+    expect(c2Styles).toMatch(/@media\(max-width:900px\)[\s\S]*\.sophie-studio-panel\s*\{[^}]*height:\s*calc\(100dvh\s*-\s*64px\s*-\s*env\(safe-area-inset-top/s);
+    expect(c2Styles).toMatch(/\.sophie-studio-panel form\s*\{[^}]*safe-area-inset-bottom/s);
+    expect(c2Styles).toMatch(/\.sophie-studio-entry button:focus-visible,[\s\S]*outline:\s*2px solid var\(--ink\)/s);
+  });
+});

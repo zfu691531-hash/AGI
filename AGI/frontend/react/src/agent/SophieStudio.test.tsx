@@ -29,3 +29,30 @@ it('passes the agent recipe route kind and agent id as assistant context', async
   fireEvent.click(screen.getByRole('button', { name: '发送给 Sophie' }));
   await waitFor(() => expect(api.assistRegistryDraft).toHaveBeenCalledWith('更简洁', { kind: 'agent-recipe', agentId: 'writing-agent' }));
 });
+
+it('keeps the entry in a dedicated page toolbar and exposes keyboard-safe panel controls', () => {
+  render(<SophieStudio route={{ kind: 'agent-home' }} onNavigate={vi.fn()}><main className="agent-page">Agent 工作室</main></SophieStudio>);
+  const entry = screen.getByRole('button', { name: '✦ 与 Sophie 共创' });
+
+  expect(entry.closest('.sophie-studio-toolbar')).toHaveAttribute('aria-label', '页面共创操作');
+  expect(entry).toHaveAttribute('aria-expanded', 'false');
+
+  fireEvent.click(entry);
+  const panel = screen.getByRole('complementary', { name: 'Sophie 共创室' });
+  expect(entry).toHaveAttribute('aria-expanded', 'true');
+  expect(entry).toHaveAttribute('aria-controls', panel.id);
+  expect(screen.getByLabelText('告诉 Sophie 想怎么修改')).toHaveFocus();
+
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('complementary', { name: 'Sophie 共创室' })).not.toBeInTheDocument();
+  expect(entry).toHaveFocus();
+});
+
+it('offers a panel-local close control when the narrow-screen overlay covers the entry', () => {
+  render(<SophieStudio route={{ kind: 'component-home' }} onNavigate={vi.fn()}><main className="agent-page">组件库</main></SophieStudio>);
+  const entry = screen.getByRole('button', { name: '✦ 与 Sophie 共创' });
+  fireEvent.click(entry);
+  fireEvent.click(screen.getByRole('button', { name: '关闭 Sophie 共创室' }));
+  expect(screen.queryByRole('complementary', { name: 'Sophie 共创室' })).not.toBeInTheDocument();
+  expect(entry).toHaveFocus();
+});
