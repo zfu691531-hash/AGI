@@ -139,9 +139,40 @@ export interface RegistryTrace {
   prompt_versions?: Record<string, string>;
 }
 
-export interface RunRecord extends Message { message_uuid: string; runtime: AnswerRuntime; }
-export interface RunRecordPage { items: RunRecord[]; total: number; }
-export interface RunRecordFilters { status?: 'success' | 'failed' | 'pending_confirmation'; route?: string; source?: boolean; steps?: boolean; session_uuid?: string; limit?: number; offset?: number; }
+export type RunRecordStatus = 'success' | 'failed' | 'pending_confirmation';
+export type RunRecordSort = 'attention' | 'newest' | 'oldest' | 'duration_desc';
+export interface RunRecordRequest { message_uuid?: string; content: string; created_at?: string; }
+export interface RunRecord extends Message {
+  message_uuid: string;
+  status?: RunRecordStatus;
+  runtime: AnswerRuntime;
+  request?: RunRecordRequest;
+}
+export interface RunRecordSummary {
+  total: number;
+  success: number;
+  failed: number;
+  pending_confirmation: number;
+  attention: number;
+}
+export interface RunRecordPage {
+  items: RunRecord[];
+  total: number;
+  summary: RunRecordSummary;
+  facets: { routes: string[] };
+}
+export interface RunRecordFilters {
+  status?: RunRecordStatus;
+  attention?: boolean;
+  route?: string;
+  source?: boolean;
+  steps?: boolean;
+  session_uuid?: string;
+  q?: string;
+  sort?: RunRecordSort;
+  limit?: number;
+  offset?: number;
+}
 
 export interface ChatAnswer extends Message {
   role: 'assistant';

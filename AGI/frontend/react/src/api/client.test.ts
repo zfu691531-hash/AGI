@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { listSessions, normalizeApiError, streamChat } from './client';
+import { listRunRecords, listSessions, normalizeApiError, streamChat } from './client';
 
 function streamResponse(chunks: string[], status = 200) {
   const encoder = new TextEncoder();
@@ -95,5 +95,37 @@ describe('Sophie API client', () => {
 
     const headers = new Headers(fetchMock.mock.calls[0][1].headers);
     expect(headers.has('Authorization')).toBe(false);
+  });
+
+  it('serializes run search, attention, route and sort filters', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      data: {
+        items: [],
+        total: 0,
+        summary: { total: 0, success: 0, failed: 0, pending_confirmation: 0, attention: 0 },
+        facets: { routes: [] },
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await listRunRecords({
+      q: 'provider timeout',
+      attention: true,
+      route: 'local_tool',
+      sort: 'duration_desc',
+      limit: 30,
+      offset: 0,
+    });
+
+    const url = new URL(fetchMock.mock.calls[0][0], 'http://sophie.local');
+    expect(url.pathname).toBe('/agi/runs');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      q: 'provider timeout',
+      attention: 'true',
+      route: 'local_tool',
+      sort: 'duration_desc',
+      limit: '30',
+      offset: '0',
+    });
   });
 });

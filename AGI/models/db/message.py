@@ -111,3 +111,23 @@ class AGIMessage(AGIBaseDBModel):
             return [cls(**row) for row in db.execute(sql, tuple(params))]
         except Exception:
             return [] if message_uuid is None else None
+
+    @classmethod
+    def preceding_user_message(cls, user_id: str, session_uuid: str, message_id: int | None):
+        """Return the user request immediately preceding a persisted assistant run."""
+        if message_id is None:
+            return None
+        try:
+            cls._ensure_table_exists()
+            db = cls.get_db_connection()
+            if db is None:
+                return None
+            sql = (
+                f"SELECT * FROM {cls.get_table_name_with_db()} "
+                "WHERE user_id = %s AND session_uuid = %s AND role = %s AND id < %s "
+                "ORDER BY id DESC LIMIT 1"
+            )
+            rows = db.execute(sql, (user_id, session_uuid, "user", message_id))
+            return cls(**rows[0]) if rows else None
+        except Exception:
+            return None

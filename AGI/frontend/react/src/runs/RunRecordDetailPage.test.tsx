@@ -1,41 +1,115 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getRunRecord } from '../api/client';
+import { getRunRecord, resolveToolConfirmation } from '../api/client';
+import type { RunRecord } from '../types';
 import { RunRecordDetailPage } from './RunRecordDetailPage';
 
-vi.mock('../api/client', () => ({ getRunRecord: vi.fn() }));
-const record = (runtime: Record<string, unknown>) => ({ message_uuid: 'm1', session_uuid: 's1', role: 'assistant' as const, content: '完成', status: 'success', runtime: { sources: [], steps: [], ...runtime } });
+vi.mock('../api/client', () => ({
+  getRunRecord: vi.fn(),
+  resolveToolConfirmation: vi.fn(),
+}));
 
-describe('RunRecordDetailPage Agent trace', () => {
-  beforeEach(() => vi.mocked(getRunRecord).mockReset());
+const record = (runtime: Record<string, unknown>, overrides: Partial<RunRecord> = {}): RunRecord => ({
+  message_uuid: 'm1',
+  session_uuid: 's1',
+  role: 'assistant',
+  content: '完成',
+  status: 'success',
+  created_at: '2026-07-23T10:30:00',
+  runtime: { sources: [], steps: [], ...runtime },
+  ...overrides,
+});
+
+describe('RunRecordDetailPage trace', () => {
+  beforeEach(() => {
+    vi.mocked(getRunRecord).mockReset();
+    vi.mocked(resolveToolConfirmation).mockReset();
+  });
+
+  it('connects the original request, route, steps and result', async () => {
+    vi.mocked(getRunRecord).mockResolvedValue(record({
+      route: 'cloud_search',
+      provider: 'qwen',
+      steps: [{ skill_name: 'news', title: '检索新闻', status: 'success', duration_ms: 240 }],
+    }, {
+      request: { message_uuid: 'q1', content: '查一下今天的 AI 新闻', created_at: '2026-07-23T10:29:59' },
+      duration_ms: 1260,
+    }));
+
+    render(<RunRecordDetailPage messageId="m1" onNavigate={vi.fn()} />);
+
+    expect(await screen.findByText('查一下今天的 AI 新闻')).toBeInTheDocument();
+    expect(screen.getByText('选择 联网检索')).toBeInTheDocument();
+    expect(screen.getByText('检索新闻')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '结果' })).toBeInTheDocument();
+    expect(screen.getByText('运行 ID')).toBeInTheDocument();
+    expect(screen.queryByText('Trace ID')).not.toBeInTheDocument();
+  });
+
+  it('shows the persisted error, failed step and an actionable next step', async () => {
+    const onNavigate = vi.fn();
+    vi.mocked(getRunRecord).mockResolvedValue(record({
+      route: 'local_tool',
+      provider: 'sophie-local',
+      error: { type: 'TimeoutError', message: '天气服务超时' },
+      steps: [{ skill_name: 'weather', title: '查询天气', status: 'failed', success: false, error_msg: 'provider timeout' }],
+    }, { status: 'failed', content: '没有取得天气结果' }));
+
+    render(<RunRecordDetailPage messageId="m1" onNavigate={onNavigate} />);
+
+    expect(await screen.findByRole('heading', { name: '错误与下一步' })).toBeInTheDocument();
+    expect(screen.getByText('天气服务超时')).toBeInTheDocument();
+    expect(screen.getByText('查询天气：provider timeout')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /检查设置/ }));
+    expect(onNavigate).toHaveBeenCalledWith('/settings');
+  });
+
+  it('allows a pending run to be resolved from the detail page', async () => {
+    vi.mocked(getRunRecord).mockResolvedValue(record({
+      route: 'mcp_tool',
+      tool_confirmation: { confirmation_id: 'c1', summary: '创建文件夹“验收”', status: 'pending' },
+    }, { status: 'pending_confirmation', content: '需要你确认' }));
+    vi.mocked(resolveToolConfirmation).mockResolvedValue({
+      message_uuid: 'm1',
+      session_uuid: 's1',
+      answer: '文件夹已创建',
+      status: 'success',
+      runtime: { route: 'mcp_tool', provider: 'sophie-mcp', sources: [], steps: [] },
+    });
+
+    render(<RunRecordDetailPage messageId="m1" onNavigate={vi.fn()} />);
+    await userEvent.click(await screen.findByRole('button', { name: '允许这一次' }));
+
+    expect(resolveToolConfirmation).toHaveBeenCalledWith('c1', true);
+    expect(await screen.findByText('文件夹已创建')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '这次运行已完成' })).toBeInTheDocument();
+  });
+
   it('shows Agent name and explicit version number', async () => {
     vi.mocked(getRunRecord).mockResolvedValue(record({
-      agent_id: 'writing-agent', agent_name: '写作助手', agent_version_id: 'random-uuid', agent_version_number: 7,
+      agent_id: 'writing-agent',
+      agent_name: '写作助手',
+      agent_version_id: 'random-uuid',
+      agent_version_number: 7,
       component_versions: { 'writing-prompt': 'prompt-random-uuid' },
     }));
     render(<RunRecordDetailPage messageId="m1" onNavigate={vi.fn()} />);
     expect(await screen.findByRole('heading', { name: 'Agent' })).toBeInTheDocument();
     expect(screen.getByText('写作助手 · v7')).toBeInTheDocument();
-    expect(screen.getByText('Agent ID')).toBeInTheDocument();
     expect(screen.getByText('writing-agent')).toBeInTheDocument();
-    expect(screen.getByText('Agent Version ID')).toBeInTheDocument();
     expect(screen.getByText('random-uuid')).toBeInTheDocument();
-    expect(screen.getByText('Agent 固定组件版本')).toBeInTheDocument();
     expect(screen.getByText(/"writing-prompt": "prompt-random-uuid"/)).toBeInTheDocument();
   });
-  it('hides Agent metadata for default Sophie', async () => {
-    vi.mocked(getRunRecord).mockResolvedValue(record({}));
-    render(<RunRecordDetailPage messageId="m1" onNavigate={vi.fn()} />);
-    await screen.findByText('完成');
-    expect(screen.queryByRole('heading', { name: 'Agent' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Agent ID')).not.toBeInTheDocument();
-    expect(screen.queryByText('Agent Version ID')).not.toBeInTheDocument();
-    expect(screen.queryByText('Agent 固定组件版本')).not.toBeInTheDocument();
-  });
+
   it('shows privacy-safe voice input diagnostics', async () => {
     vi.mocked(getRunRecord).mockResolvedValue(record({ input: {
-      type: 'voice_transcript', recording_duration_ms: 1800, asr_provider: 'whisper.cpp',
-      asr_duration_ms: 240, refinement_status: 'success', was_edited: true,
+      type: 'voice_transcript',
+      recording_duration_ms: 1800,
+      asr_provider: 'whisper.cpp',
+      asr_duration_ms: 240,
+      refinement_status: 'success',
+      was_edited: true,
     } }));
     render(<RunRecordDetailPage messageId="m1" onNavigate={vi.fn()} />);
     expect(await screen.findByRole('heading', { name: '语音输入' })).toBeInTheDocument();

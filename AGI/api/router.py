@@ -228,25 +228,31 @@ def list_messages(
 @router.get("/runs")
 def list_runs(
     status: Literal["success", "failed", "pending_confirmation"] | None = None,
+    attention: bool | None = None,
     route: str | None = None,
     source: bool | None = None,
     steps: bool | None = None,
     session_uuid: str | None = None,
+    q: str | None = Query(None, max_length=120),
+    sort: Literal["attention", "newest", "oldest", "duration_desc"] = "attention",
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
     user_id: str = Depends(get_sophie_local_user_id),
 ):
-    items, total = RunRecordService().list_records(
+    page = RunRecordService().list_records(
         user_id,
         status=status,
+        attention=attention,
         route=route,
         source=source,
         steps=steps,
         session_uuid=session_uuid,
+        query=q,
+        sort=sort,
         limit=limit,
         offset=offset,
     )
-    return {"data": {"items": items, "total": total}}
+    return {"data": page}
 
 
 @router.get("/runs/{message_uuid}")
