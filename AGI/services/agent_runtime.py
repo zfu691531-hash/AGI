@@ -32,7 +32,6 @@ class AgentRequestRuntime:
 
         normalized = " ".join(message.casefold().split())
         explicit_candidates: list[tuple[int, str]] = []
-        automatic_candidates: list[tuple[int, str]] = []
         explicit_markers = ("使用", "请让", "让", "交给", "切换到", "use", "ask", "@")
         for version in self.agent_runtime.published():
             policy = version.activation_policy
@@ -41,17 +40,32 @@ class AgentRequestRuntime:
             if explicitly_named and policy.mode in ("explicit_only", "sophie_or_explicit"):
                 explicit_candidates.append((len(name), version.agent_id))
 
+        if explicit_candidates:
+            return max(explicit_candidates)[1], "user_instruction"
+        return None, "sophie_default"
+
+    def suggest(self, requested_agent_id: str | None, message: str) -> dict[str, str] | None:
+        """Return an optional Sophie suggestion without changing the active Agent.
+
+        Only an explicit selection/instruction may resolve an Agent for a turn.
+        This intentionally keeps suggestion detection separate from ``select`` so
+        API callers cannot accidentally turn a hint into silent delegation.
+        """
+        if requested_agent_id:
+            return None
+        normalized = " ".join(message.casefold().split())
+        candidates: list[tuple[int, str, str]] = []
+        for version in self.agent_runtime.published():
+            policy = version.activation_policy
             if policy.mode not in ("sophie_decides", "sophie_or_explicit"):
                 continue
             matched = [phrase for phrase in policy.trigger_phrases if phrase.casefold() in normalized]
             if matched:
-                automatic_candidates.append((max(len(phrase) for phrase in matched), version.agent_id))
-
-        if explicit_candidates:
-            return max(explicit_candidates)[1], "user_instruction"
-        if automatic_candidates:
-            return max(automatic_candidates)[1], "sophie_delegated"
-        return None, "sophie_default"
+                candidates.append((max(len(phrase) for phrase in matched), version.agent_id, policy.delegation_description))
+        if not candidates:
+            return None
+        _, agent_id, reason = max(candidates)
+        return {"agent_id": agent_id, "reason": reason or "Sophie 认为该 Agent 更适合本次请求。"}
 
     def resolve(self, agent_id: str | None, snapshot: RegistrySnapshot, delegation_source: str | None = None) -> ResolvedAgent:
         if agent_id is None:

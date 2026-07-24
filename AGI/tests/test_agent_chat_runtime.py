@@ -118,7 +118,7 @@ def test_selected_agent_adds_personality_and_resolves_fixed_components(runtime, 
     }
 
 
-def test_sophie_delegates_to_matching_published_agent(agent_version):
+def test_sophie_suggests_but_never_silently_delegates_to_matching_agent(agent_version):
     published = AgentRuntime()
     published.load(agent_version.model_copy(update={
         "activation_policy": AgentActivationPolicy(**{
@@ -129,7 +129,10 @@ def test_sophie_delegates_to_matching_published_agent(agent_version):
     }))
     runtime = AgentRequestRuntime(published)
 
-    assert runtime.select(None, "请帮我润色这份周报") == ("writing-agent", "sophie_delegated")
+    assert runtime.select(None, "请帮我润色这份周报") == (None, "sophie_default")
+    assert runtime.suggest(None, "请帮我润色这份周报") == {
+        "agent_id": "writing-agent", "reason": "处理中文写作与润色",
+    }
     assert runtime.select(None, "今天天气如何") == (None, "sophie_default")
 
 

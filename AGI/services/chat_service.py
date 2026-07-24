@@ -305,6 +305,11 @@ class AGIChatService:
                 raise
             yield self._event("error", {"code": code, "message": code})
             return
+        suggestion = self.agent_request_runtime.suggest(req.agent_id, req.message)
+        if suggestion:
+            # A suggestion is informational only. The current turn deliberately
+            # remains pinned to Sophie unless the user selected an Agent.
+            yield self._event("agent_suggestion", suggestion)
         decision = self.sophie_orchestrator.route(req.message)
         if resolved_agent.agent_version and decision.kind.value == "desktop_action":
             session = self.session_service.get_or_create(user_id, req.session_uuid, model_name=req.model_name)

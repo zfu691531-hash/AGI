@@ -128,6 +128,11 @@ export default function App() {
   }, [messages]);
 
   const updateAnswer = (temporaryId: string, event: string, payload: Record<string, any>) => {
+    if (event === 'agent_suggestion') {
+      const name = agents.find((agent) => agent.agent_id === payload.agent_id)?.name || payload.agent_id;
+      setNotice(`Sophie 建议使用 ${name}：${payload.reason || '请在对话设置中确认切换。'}`);
+      return;
+    }
     setMessages((current) => current.map((message) => message.message_uuid === temporaryId
       ? applyStreamEvent(message as ChatAnswer, event, payload)
       : message));
