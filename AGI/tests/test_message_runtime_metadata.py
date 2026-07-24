@@ -71,7 +71,7 @@ class MessageRuntimeMetadataTest(unittest.TestCase):
             {"snapshot_id": "snap-1", "component_versions": {"prompt-1": "version-7"}, "prompt_versions": {"prompt-1": "version-7"}},
         )
 
-    def test_registry_user_prompt_is_injected_and_replaces_matching_system_prompt(self):
+    def test_registry_user_prompt_is_injected_after_matching_system_prompt(self):
         snapshot = RegistrySnapshot(snapshot_id="snap-1", components=(
             RegistryComponentDraft(component_id="system", component_type="prompt", origin="system", name="System", config={"content": "system text", "scope": {"route": "chat"}}),
             RegistryComponentDraft(component_id="user", component_type="prompt", origin="user", name="User", config={"content": "user text", "scope": {"route": "chat"}}),
@@ -82,11 +82,10 @@ class MessageRuntimeMetadataTest(unittest.TestCase):
             [{"role": "user", "content": "hello"}], snapshot, decision, provider="ollama", model="qwen",
         )
 
-        self.assertEqual(messages[0], {"role": "system", "content": "user text"})
-        self.assertNotIn("system text", [item["content"] for item in messages])
+        self.assertEqual(messages[0], {"role": "system", "content": "system text\n\nuser text"})
         self.assertEqual(
-            AGIChatService._registry_trace(snapshot, prompt_ids=("user",))["prompt_versions"],
-            {"user": "code-default"},
+            AGIChatService._registry_trace(snapshot, prompt_ids=("system", "user"))["prompt_versions"],
+            {"system": "code-default", "user": "code-default"},
         )
 
 

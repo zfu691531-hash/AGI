@@ -14,14 +14,26 @@ def prompt(component_id, origin, content, scope=None):
     )
 
 
-def test_a1_user_prompt_replaces_matching_system_prompt():
+def test_user_prompt_is_a_preference_and_cannot_replace_system_prompt():
     snapshot = RegistrySnapshot(snapshot_id="snapshot-a", components=(
         prompt("system-chat", "system", "system instructions"),
         prompt("user-chat", "user", "user instructions"),
     ))
     result = compose_prompts(snapshot, RequestScope(route="chat"))
-    assert result.prompt_ids == ("user-chat",)
-    assert result.content == "user instructions"
+    assert result.prompt_ids == ("system-chat", "user-chat")
+    assert result.content == "system instructions\n\nuser instructions"
+
+
+def test_prompt_composer_has_fixed_segment_order_and_rejects_user_stage_override():
+    snapshot = RegistrySnapshot(snapshot_id="snapshot-a", components=(
+        prompt("stage", "system", "stage", {"route": "chat"}),
+        prompt("skill", "system", "skill", {"route": "chat", "skill": "writer"}).model_copy(update={"config": {"content": "skill", "segment": "skill", "scope": {"route": "chat"}}}),
+        prompt("preference", "user", "preference"),
+    ))
+    result = compose_prompts(snapshot, RequestScope(route="chat"))
+    assert result.prompt_ids == ("stage", "skill", "preference")
+    override = prompt("bad", "user", "x").model_copy(update={"config": {"content": "x", "segment": "system_safety"}})
+    assert validate_draft(override, {})[0].code == "protected_prompt_segment"
 
 
 def test_rejects_secret_bearing_configuration_key():

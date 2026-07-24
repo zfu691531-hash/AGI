@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Any
 
+from AGI.registry.prompt_composer import prompt_composer
 from AGI.registry.schemas import PromptComposition, RegistryComponentDraft, RegistrySnapshot, RegistryValidationError, RequestScope
 
 _SECRET_TOKENS = ("password", "token", "cookie", "verification", "credential", "secret", "api_key")
@@ -33,6 +34,13 @@ def _contains_secret_key(value: Any) -> bool:
 def validate_draft(draft: RegistryComponentDraft, published_lookup: dict[tuple[str, str], object]) -> list[RegistryValidationError]:
     if _contains_secret_key(draft.config):
         return [RegistryValidationError(code="secret_field_forbidden", message="配置不能包含凭据或密钥字段。")]
+    if draft.component_type == "prompt":
+        content = draft.config.get("content")
+        if not isinstance(content, str):
+            return [RegistryValidationError(code="invalid_prompt_content", message="Prompt 内容必须是文本。")]
+        segment = draft.config.get("segment")
+        if draft.origin == "user" and segment not in (None, "", "user_preference"):
+            return [RegistryValidationError(code="protected_prompt_segment", message="用户 Prompt 只能作为用户偏好，不能覆盖系统阶段。")]
     selected_asset = draft.config.get("implementation_ref") if draft.component_type == "tool" else draft.config.get("asset_ref")
     if draft.component_type in _SUPPORTED_ASSETS and selected_asset not in _SUPPORTED_ASSETS[draft.component_type]:
         return [RegistryValidationError(code="unsupported_asset_ref", message="只能选择 Sophie 已支持的运行资产。")]
@@ -75,25 +83,18 @@ def validate_draft(draft: RegistryComponentDraft, published_lookup: dict[tuple[s
     return []
 
 
-def _matches(scope: dict[str, Any], request: RequestScope) -> bool:
-    return all(value in (None, "", getattr(request, key, None)) for key, value in scope.items())
-
-
 def compose_prompts(
     snapshot: RegistrySnapshot,
     request_scope: RequestScope,
     component_ids: tuple[str, ...] | None = None,
 ) -> PromptComposition:
-    allowed = set(component_ids) if component_ids is not None else None
-    prompts = [
-        item for item in snapshot.components
-        if item.component_type == "prompt"
-        and (allowed is None or item.component_id in allowed)
-        and _matches(item.config.get("scope", {}), request_scope)
-    ]
-    user_prompts = [item for item in prompts if item.origin == "user"]
-    selected = user_prompts or [item for item in prompts if item.origin == "system"]
-    return PromptComposition(prompt_ids=tuple(item.component_id for item in selected), content="\n\n".join(item.config["content"] for item in selected))
+    """Compatibility facade for callers not yet on the runtime pipeline.
+
+    Historically this function let any matching user prompt replace every
+    system prompt.  It now delegates to the single composer and retains the
+    public return type, so existing HTTP/SSE call paths need no migration.
+    """
+    return prompt_composer.compose_registry(snapshot, request_scope, component_ids)
 
 
 def safe_draft_test(draft: RegistryComponentDraft, published_lookup: dict[tuple[str, str], object]) -> dict[str, Any]:
