@@ -1,7 +1,7 @@
 import { FormEvent, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ArrowUp, ChevronDown, SlidersHorizontal, Sparkles, Square } from 'lucide-react';
 
-import { cancelRuntimeRequest, createSession, getCapabilities, getSophieSettings, listMessages, listSessions, resolveToolConfirmation, streamChat } from './api/client';
+import { cancelRuntimeRequest, createSession, getCapabilities, getMessage, getSophieSettings, listMessages, listSessions, resolveToolConfirmation, streamChat } from './api/client';
 import { listAgents } from './agent/agentApi';
 import type { AgentSummary } from './agent/agentTypes';
 import { AgentWorkspace } from './agent/AgentWorkspace';
@@ -61,12 +61,18 @@ export default function App() {
   const messagePane = useRef<HTMLDivElement>(null);
   const skipHistoryLoad = useRef<string | undefined>(undefined);
   const activeRequestIdRef = useRef('');
+  const postprocessingTimers = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     const updateRoute = () => setRoute(parseSophieRoute(window.location.pathname));
     window.addEventListener('popstate', updateRoute);
     return () => window.removeEventListener('popstate', updateRoute);
   }, []);
+
+  useEffect(() => () => {
+    postprocessingTimers.current.forEach((timer) => window.clearTimeout(timer));
+    postprocessingTimers.current.clear();
+  }, [activeSessionId]);
 
   useEffect(() => {
     if (route.kind !== 'chat') return;
@@ -127,6 +133,47 @@ export default function App() {
       : message));
   };
 
+  const refreshPostprocessing = (sessionId: string, messageId: string, attempt = 0) => {
+    const delays = [400, 800, 1500, 2500, 4000, 7000, 12000];
+    if (attempt >= delays.length) {
+      setMessages((current) => current.map((message) => (
+        message.message_uuid === messageId && message.runtime
+          ? {
+              ...message,
+              runtime: {
+                ...message.runtime,
+                postprocessing: {
+                  status: 'failed',
+                  memory: 'failed',
+                  reason: 'status_refresh_timeout',
+                },
+              },
+            }
+          : message
+      )));
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      postprocessingTimers.current.delete(timer);
+      try {
+        const fresh = await getMessage(messageId);
+        if (fresh.session_uuid !== sessionId) return;
+        setMessages((current) => current.map((message) => (
+          message.message_uuid === messageId
+            ? { ...message, ...asChatMessage(fresh), loading: false }
+            : message
+        )));
+        const status = fresh.runtime?.postprocessing?.status;
+        if (status === 'queued' || status === 'running') {
+          refreshPostprocessing(sessionId, messageId, attempt + 1);
+        }
+      } catch {
+        refreshPostprocessing(sessionId, messageId, attempt + 1);
+      }
+    }, delays[attempt]);
+    postprocessingTimers.current.add(timer);
+  };
+
   const sendMessage = async (rawText: string, options: { draft?: VoiceInputDraft | null } = {}) => {
     const text = rawText.trim();
     if (!text || sessionDiscoveryPending) return;
@@ -168,6 +215,8 @@ export default function App() {
       activeRequestIdRef.current = requestId;
       let streamedReply = '';
       let locationRequired = false;
+      let completedMessageId = '';
+      let postprocessingQueued = false;
       const onEvent = (name: string, payload: Record<string, any>) => {
         if (name === 'location_required') {
           locationRequired = true;
@@ -176,6 +225,10 @@ export default function App() {
         }
         if (name === 'content' && payload.content) {
           streamedReply += payload.content;
+        }
+        if (name === 'message_end') {
+          completedMessageId = String(payload.message_uuid || '');
+          postprocessingQueued = ['queued', 'running'].includes(payload.postprocessing?.status);
         }
         updateAnswer(temporaryId, name, payload);
       };
@@ -202,6 +255,9 @@ export default function App() {
           : message));
       }
       if (terminal.terminalEvent === 'message_end' || terminal.terminalEvent === 'error') setVoiceDraft(null);
+      if (terminal.terminalEvent === 'message_end' && postprocessingQueued && completedMessageId && sessionId) {
+        refreshPostprocessing(sessionId, completedMessageId);
+      }
     } catch (error) {
       const message = error instanceof DOMException && error.name === 'AbortError' ? '已取消本次运行。' : error instanceof Error ? error.message : '请求失败';
       setNotice(message);

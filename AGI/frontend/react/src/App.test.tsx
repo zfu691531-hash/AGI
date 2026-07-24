@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
 const api = vi.hoisted(() => ({
-  listSessions: vi.fn(), createSession: vi.fn(), listMessages: vi.fn(), streamChat: vi.fn(), getSophieSettings: vi.fn(), getCapabilities: vi.fn(),
+  listSessions: vi.fn(), createSession: vi.fn(), listMessages: vi.fn(), getMessage: vi.fn(), streamChat: vi.fn(), getSophieSettings: vi.fn(), getCapabilities: vi.fn(),
   getSophieDiagnostics: vi.fn(), listModelProviders: vi.fn(), saveModelProvider: vi.fn(), saveSophieSettings: vi.fn(), testModelProvider: vi.fn(),
 }));
 const agentApi = vi.hoisted(() => ({ listAgents: vi.fn() }));
@@ -19,6 +19,7 @@ describe('focused Sophie app', () => {
     api.listSessions.mockResolvedValue([]);
     api.createSession.mockResolvedValue({ session_uuid: 's1', title: '新对话' });
     api.listMessages.mockResolvedValue([]);
+    api.getMessage.mockResolvedValue({ message_uuid: 'assistant-1', session_uuid: 's1', role: 'assistant', content: '你好', runtime: { sources: [], steps: [], postprocessing: { status: 'completed', memory: 'completed' } } });
     api.getSophieSettings.mockResolvedValue({ settings: { location_access: 'ask' }, source: 'fallback', capabilities: {} });
     api.getCapabilities.mockResolvedValue({ voice: { enabled: true, input_enabled: true }, realtime_voice: { enabled: true } });
     api.streamChat.mockImplementation(async (_body, onEvent) => {
@@ -158,6 +159,30 @@ describe('focused Sophie app', () => {
     fireEvent.change(input, { target: { value: '再问一次' } });
     await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled());
     expect(screen.getByText('云端处理 · 10ms')).toBeInTheDocument();
+  });
+
+  it('unlocks the composer while memory review continues in the background', async () => {
+    api.streamChat.mockImplementationOnce(async (_body, onEvent) => {
+      onEvent('content', { content: '回答已经完成' });
+      onEvent('message_end', {
+        message_uuid: 'assistant-1',
+        answer: '回答已经完成',
+        route: 'cloud_fast',
+        duration_ms: 15,
+        postprocessing: { status: 'queued', memory: 'queued' },
+      });
+      return { terminalEvent: 'message_end' };
+    });
+    render(<App />);
+    const input = await screen.findByPlaceholderText('给 Sophie 发送消息');
+    fireEvent.change(input, { target: { value: '开始' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findByText('回答已经完成')).toBeInTheDocument();
+    expect(screen.getByText('正在后台整理记忆，不影响继续对话')).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: '下一条消息' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled());
+    expect(screen.queryByRole('button', { name: '取消运行' })).not.toBeInTheDocument();
   });
 
   it('retries denied location once without duplicating the user message', async () => {

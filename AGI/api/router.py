@@ -304,6 +304,17 @@ def list_messages(
     return {"data": [item.to_public_dict() for item in messages]}
 
 
+@router.get("/messages/{message_uuid}")
+def get_message(
+    message_uuid: str,
+    user_id: str = Depends(get_sophie_local_user_id),
+):
+    message = AGIMessage.find_one_by(user_id=user_id, message_uuid=message_uuid)
+    if message is None:
+        raise HTTPException(status_code=404, detail="message_not_found")
+    return {"data": message.to_public_dict()}
+
+
 @router.get("/runs")
 def list_runs(
     status: Literal["success", "failed", "pending_confirmation"] | None = None,

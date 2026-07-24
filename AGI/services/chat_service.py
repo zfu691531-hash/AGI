@@ -4,9 +4,11 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Generator
 
@@ -44,6 +46,11 @@ from Sophie.knowledge.retrieval import AgentKnowledgeRuntime
 logger = logging.getLogger(__name__)
 AI_UNAVAILABLE_MESSAGE = "抱歉，AI 服务暂时不可用，请检查模型密钥或稍后重试。"
 REALTIME_UNAVAILABLE_MESSAGE = "抱歉，实时信息服务暂时不可用。我不会用本地旧知识代替实时结果，请稍后重试。"
+_MEMORY_POSTPROCESS_EXECUTOR = ThreadPoolExecutor(
+    max_workers=2,
+    thread_name_prefix="agi-memory-postprocess",
+)
+_MEMORY_POSTPROCESS_SLOTS = threading.BoundedSemaphore(8)
 
 
 class AGIChatService:
@@ -384,7 +391,6 @@ class AGIChatService:
                 request_control_service.finish(req.client_request_id, "cancelled")
                 return
             yield from self._stream_direct_chat(user_id, session.session_uuid, planned, req, started, registry_trace, resolved_agent.trace)
-            request_control_service.finish(req.client_request_id, "completed")
             return
 
         direct = self.sophie_orchestrator.handle(
@@ -409,7 +415,6 @@ class AGIChatService:
                 registry_trace=registry_trace,
                 agent_trace=resolved_agent.trace,
             )
-            request_control_service.finish(req.client_request_id, "completed")
             return
 
         agent_run = self._execute_skills(
@@ -540,11 +545,39 @@ class AGIChatService:
                 sources = self._resolve_search_sources(answer, req.message, sources)
             effective_route = self._effective_route(decision, chat_provider)
             voice_reply = self._synthesize_voice_reply(answer, req)
-            memory_update = self._memory_update_for_request(
-                req, user_id, user_message, answer, resolved_agent,
-                chat_provider, memory_trace,
-            )
+            memory_update = self._memory_fast_path_update(req, resolved_agent)
             memory_activity, memory_proposal = self._memory_runtime_fields(memory_update)
+            postprocessing = {
+                "status": "skipped" if memory_update is not None else "queued",
+                "memory": "skipped" if memory_update is not None else "queued",
+                "reason": memory_update.get("reason") if isinstance(memory_update, dict) else None,
+            }
+            provider_timing = {
+                **self._provider_timing(chat_provider),
+                "response_ms": duration_ms,
+                "postprocess_ms": None,
+                "request_total_ms": None,
+            }
+            runtime = {
+                "route": effective_route,
+                "provider": self._provider_name(chat_provider),
+                "model": chat_provider.model_name,
+                "sources": sources,
+                "steps": [result.to_dict() for result in skill_results],
+                "desktop_action": None,
+                "input": self._input_trace(req),
+                "voice_reply": voice_reply,
+                "registry": registry_trace,
+                "context": context_pack.trace_dict(),
+                "agent": agent_trace,
+                "timing": provider_timing,
+                "knowledge": self._knowledge_trace(knowledge),
+                "memory": memory_trace,
+                "memory_proposal": memory_proposal,
+                "memory_activity": memory_activity,
+                "postprocessing": postprocessing,
+                **resolved_agent.trace,
+            }
             assistant_message = self._save_message(
                 session.session_uuid,
                 user_id,
@@ -553,29 +586,22 @@ class AGIChatService:
                 message_uuid=assistant_uuid,
                 model_name=chat_provider.model_name,
                 duration_ms=duration_ms,
-                runtime={
-                    "route": effective_route,
-                    "provider": self._provider_name(chat_provider),
-                    "model": chat_provider.model_name,
-                    "sources": sources,
-                    "steps": [result.to_dict() for result in skill_results],
-                    "desktop_action": None,
-                    "input": self._input_trace(req),
-                    "voice_reply": voice_reply,
-                    "registry": registry_trace,
-                    "context": context_pack.trace_dict(),
-                    "agent": agent_trace,
-                    "timing": self._provider_timing(chat_provider),
-                    "knowledge": self._knowledge_trace(knowledge),
-                    "memory": memory_trace,
-                    "memory_proposal": memory_proposal,
-                    "memory_activity": memory_activity,
-                    **resolved_agent.trace,
-                },
+                runtime=runtime,
             )
             self.memory_service.save_message_to_short_memory(assistant_message)
-            self._promote_memory(user_id, session.session_uuid, user_message, assistant_message)
             self.memory_service.redis_store.clear_stream_draft(user_id, session.session_uuid, assistant_uuid)
+            if memory_update is None:
+                postprocessing = self._schedule_memory_postprocessing(
+                    req=req,
+                    user_id=user_id,
+                    user_message_uuid=user_message.message_uuid,
+                    assistant_message_uuid=assistant_message.message_uuid,
+                    memory_trace=memory_trace,
+                    runtime=runtime,
+                    request_started=started,
+                )
+                runtime["postprocessing"] = postprocessing
+            request_control_service.finish(req.client_request_id, "completed")
             yield self._event("message_end", {
                 "message_uuid": assistant_uuid,
                 "answer": answer,
@@ -589,14 +615,14 @@ class AGIChatService:
                 "registry": registry_trace,
                 "context": context_pack.trace_dict(),
                 "agent": agent_trace,
-                "timing": self._provider_timing(chat_provider),
+                "timing": provider_timing,
                 "knowledge": self._knowledge_trace(knowledge),
                 "memory": memory_trace,
                 "memory_proposal": memory_proposal,
                 "memory_activity": memory_activity,
+                "postprocessing": postprocessing,
                 **resolved_agent.trace,
             })
-            request_control_service.finish(req.client_request_id, "completed")
         except RequestCancelled:
             failure_message = "已取消本次运行。"
             self._save_message(
@@ -718,19 +744,230 @@ class AGIChatService:
         assistant_content: str, resolved_agent: ResolvedAgent, chat_provider,
         memory_trace: dict | None,
     ) -> dict | None:
-        # The memory jury calls an LLM and used to hold the audio response for
-        # several seconds after answer generation.  Ordinary live turns keep
-        # short conversation memory and skip that post-processing. Explicit
-        # “remember/correct” requests still take the full memory path.
-        if (
-            req.input_type == "realtime_voice"
-            and not AGIMemoryService.should_promote_user_memory(req.message)
-        ):
-            return {"action": "realtime_fast_path", "short_memory_preserved": True}
+        fast_path = self._memory_fast_path_update(req, resolved_agent)
+        if fast_path is not None:
+            return fast_path
         return self._active_memory_update(
             user_id, req.agent_id, user_message, assistant_content,
             resolved_agent, chat_provider, memory_trace=memory_trace,
         )
+
+    @staticmethod
+    def _memory_fast_path_update(
+        req: ChatRequest,
+        resolved_agent: ResolvedAgent,
+    ) -> dict | None:
+        """Return a no-LLM memory result when this turn cannot create useful memory."""
+        policy = resolved_agent.agent_version.memory_policy if resolved_agent.agent_version else None
+        if policy is not None and not policy.suggestion_enabled:
+            return {
+                "action": "memory_disabled",
+                "source": "fast_path",
+                "requires_review": False,
+                "reason": "agent_memory_suggestions_disabled",
+            }
+        low_signal = AGIChatService._is_low_signal_memory_turn(req.message)
+        if req.input_type == "realtime_voice" and low_signal:
+            return {
+                "action": "realtime_fast_path",
+                "source": "fast_path",
+                "requires_review": False,
+                "short_memory_preserved": True,
+                "reason": "realtime_turn",
+            }
+        if low_signal:
+            return {
+                "action": "low_signal_fast_path",
+                "source": "fast_path",
+                "requires_review": False,
+                "short_memory_preserved": True,
+                "reason": "low_signal_turn",
+            }
+        return None
+
+    @staticmethod
+    def _is_low_signal_memory_turn(text: str) -> bool:
+        """Skip only obvious acknowledgements and short questions.
+
+        Stable personal facts and explicit remember/correct requests deliberately
+        stay on the full jury path even when they are short.
+        """
+        raw = (text or "").strip()
+        if not raw:
+            return False
+        stable_markers = (
+            "我是", "我叫", "我住", "我在", "我喜欢", "我不喜欢", "我的",
+            "以后", "始终", "总是", "从不", "偏好", "习惯", "目标", "计划",
+            "记住", "记得", "忘记", "删除记忆", "更正", "改成", "别再",
+        )
+        if any(marker in raw for marker in stable_markers):
+            return False
+        normalized = re.sub(r"[\s，。！？、,.!?~～]+", "", raw).lower()
+        acknowledgements = {
+            "好", "好的", "好吧", "行", "可以", "没问题", "知道了", "明白了",
+            "收到", "谢谢", "感谢", "继续", "再见", "哈哈", "嗯", "哦", "实时",
+            "测试", "验收通过", "ok", "okay", "yes", "no", "thanks",
+        }
+        if normalized in acknowledgements:
+            return True
+        return False
+
+    def _schedule_memory_postprocessing(
+        self,
+        *,
+        req: ChatRequest,
+        user_id: str,
+        user_message_uuid: str,
+        assistant_message_uuid: str,
+        memory_trace: dict | None,
+        runtime: dict,
+        request_started: float,
+    ) -> dict:
+        queued = {"status": "queued", "memory": "queued", "reason": None}
+        if not _MEMORY_POSTPROCESS_SLOTS.acquire(blocking=False):
+            failed = {
+                "status": "failed",
+                "memory": "skipped",
+                "reason": "background_queue_full",
+            }
+            self._persist_postprocessing_runtime(
+                user_id=user_id,
+                message_uuid=assistant_message_uuid,
+                runtime=runtime,
+                postprocessing=failed,
+            )
+            logger.warning("Skipped memory post-processing because the bounded queue is full")
+            return failed
+
+        detached_runtime = json.loads(json.dumps(runtime, ensure_ascii=False))
+        try:
+            _MEMORY_POSTPROCESS_EXECUTOR.submit(
+                self._run_memory_postprocessing,
+                user_id=user_id,
+                agent_id=req.agent_id,
+                user_message_uuid=user_message_uuid,
+                assistant_message_uuid=assistant_message_uuid,
+                memory_trace=memory_trace,
+                runtime=detached_runtime,
+                request_started=request_started,
+            )
+        except Exception:
+            _MEMORY_POSTPROCESS_SLOTS.release()
+            failed = {
+                "status": "failed",
+                "memory": "skipped",
+                "reason": "background_submit_failed",
+            }
+            self._persist_postprocessing_runtime(
+                user_id=user_id,
+                message_uuid=assistant_message_uuid,
+                runtime=runtime,
+                postprocessing=failed,
+            )
+            logger.exception("Unable to schedule memory post-processing")
+            return failed
+        return queued
+
+    def _run_memory_postprocessing(
+        self,
+        *,
+        user_id: str,
+        agent_id: str | None,
+        user_message_uuid: str,
+        assistant_message_uuid: str,
+        memory_trace: dict | None,
+        runtime: dict,
+        request_started: float,
+    ) -> None:
+        postprocess_started = time.time()
+        status = "completed"
+        reason = None
+        memory_update = None
+        try:
+            user_message = AGIMessage.find_one_by(
+                user_id=user_id,
+                message_uuid=user_message_uuid,
+                role="user",
+            )
+            assistant_message = AGIMessage.find_one_by(
+                user_id=user_id,
+                message_uuid=assistant_message_uuid,
+                role="assistant",
+            )
+            if user_message is None or assistant_message is None:
+                raise RuntimeError("postprocess_message_missing")
+            memory_update = self._active_memory_update(
+                user_id,
+                agent_id,
+                user_message,
+                assistant_message.content,
+                None,
+                None,
+                memory_trace=memory_trace,
+            )
+        except Exception as exc:
+            status = "failed"
+            reason = f"{type(exc).__name__}"
+            logger.warning("Background memory post-processing failed: %s", exc, exc_info=True)
+        finally:
+            postprocess_ms = int((time.time() - postprocess_started) * 1000)
+            total_ms = int((time.time() - request_started) * 1000)
+            memory_activity, memory_proposal = self._memory_runtime_fields(memory_update)
+            timing = dict(runtime.get("timing") or {})
+            timing["postprocess_ms"] = postprocess_ms
+            timing["request_total_ms"] = total_ms
+            runtime["timing"] = timing
+            runtime["memory_activity"] = memory_activity
+            runtime["memory_proposal"] = memory_proposal
+            postprocessing = {
+                "status": status,
+                "memory": status,
+                "reason": reason,
+                "duration_ms": postprocess_ms,
+            }
+            self._persist_postprocessing_runtime(
+                user_id=user_id,
+                message_uuid=assistant_message_uuid,
+                runtime=runtime,
+                postprocessing=postprocessing,
+            )
+            _MEMORY_POSTPROCESS_SLOTS.release()
+
+    @staticmethod
+    def _persist_postprocessing_runtime(
+        *,
+        user_id: str,
+        message_uuid: str,
+        runtime: dict,
+        postprocessing: dict,
+    ) -> None:
+        try:
+            message = AGIMessage.find_one_by(
+                user_id=user_id,
+                message_uuid=message_uuid,
+                role="assistant",
+            )
+            if message is None:
+                logger.warning("Unable to update missing assistant message %s", message_uuid)
+                return
+            try:
+                persisted_runtime = json.loads(message.metadata_json or "{}")
+            except (TypeError, json.JSONDecodeError):
+                persisted_runtime = {}
+            persisted_timing = dict(persisted_runtime.get("timing") or {})
+            persisted_timing.update(runtime.get("timing") or {})
+            persisted_runtime["timing"] = persisted_timing
+            persisted_runtime["memory_activity"] = runtime.get("memory_activity")
+            persisted_runtime["memory_proposal"] = runtime.get("memory_proposal")
+            persisted_runtime["postprocessing"] = postprocessing
+            message.update(metadata_json=json.dumps(persisted_runtime, ensure_ascii=False))
+        except Exception as exc:
+            logger.warning(
+                "Unable to persist background runtime for %s: %s",
+                message_uuid,
+                exc,
+                exc_info=True,
+            )
 
     @staticmethod
     def _memory_runtime_fields(update: dict | None) -> tuple[dict | None, dict | None]:
@@ -751,10 +988,15 @@ class AGIChatService:
 
     def _active_memory_update(
         self, user_id: str, agent_id: str | None, user_message: AGIMessage,
-        assistant_content: str, resolved_agent: ResolvedAgent, chat_provider,
+        assistant_content: str, resolved_agent: ResolvedAgent | None, chat_provider,
         memory_trace: dict | None = None,
     ) -> dict | None:
-        if resolved_agent.agent_version and not resolved_agent.agent_version.memory_policy.suggestion_enabled: return None
+        if (
+            resolved_agent is not None
+            and resolved_agent.agent_version
+            and not resolved_agent.agent_version.memory_policy.suggestion_enabled
+        ):
+            return None
         user_content = getattr(user_message, "content", "") or ""
         if not user_content.strip(): return None
         try:
@@ -1190,6 +1432,7 @@ class AGIChatService:
         )
         self.memory_service.save_message_to_short_memory(assistant_message)
         if not direct.success:
+            request_control_service.finish(req.client_request_id, "failed")
             yield self._event("error", {
                 "message": direct.answer,
                 "message_uuid": assistant_uuid,
@@ -1198,6 +1441,7 @@ class AGIChatService:
             })
             return
         yield self._event("content", {"content": direct.answer})
+        request_control_service.finish(req.client_request_id, "completed")
         yield self._event(
             "message_end",
             {

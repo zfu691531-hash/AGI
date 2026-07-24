@@ -56,7 +56,13 @@ export interface AnswerRuntime {
   error?: string | { type?: string; message?: string };
   memory?: import('../memory/memoryTypes').MemoryTrace;
   memory_proposal?: import('../memory/memoryTypes').MemoryProposal | null;
-  memory_activity?: { action: 'created'|'updated'|'unchanged'|'forget_detected'|'realtime_fast_path'|'review_required'|'rejected'|'below_importance_threshold'|'below_confidence_threshold'; source?: 'model'|'memory_jury'; memory_id?: string; title?: string; memory_type?: string; level?: number; scope?: string; confidence?: number; requires_review?: boolean; short_memory_preserved?: boolean } | null;
+  memory_activity?: { action: 'created'|'updated'|'unchanged'|'forget_detected'|'realtime_fast_path'|'low_signal_fast_path'|'memory_disabled'|'review_required'|'rejected'|'below_importance_threshold'|'below_confidence_threshold'; source?: 'model'|'memory_jury'|'fast_path'; memory_id?: string; title?: string; memory_type?: string; level?: number; scope?: string; confidence?: number; requires_review?: boolean; short_memory_preserved?: boolean; reason?: string } | null;
+  postprocessing?: {
+    status: 'queued' | 'running' | 'completed' | 'failed' | 'skipped';
+    memory: 'queued' | 'running' | 'completed' | 'failed' | 'skipped';
+    reason?: string | null;
+    duration_ms?: number;
+  };
   tool_confirmation?: { confirmation_id: string; summary: string; status: 'pending' | 'approved' | 'denied' };
   input?: VoiceInputTrace;
   voice_reply?: { status: string; provider?: string; playback_id?: string; error_msg?: string };
@@ -69,6 +75,9 @@ export interface ProviderTiming {
   total_ms?: number;
   queued?: boolean;
   concurrency_limit?: number;
+  response_ms?: number;
+  postprocess_ms?: number | null;
+  request_total_ms?: number | null;
 }
 
 export interface AgentTrace {

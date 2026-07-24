@@ -13,6 +13,7 @@ const ROUTE_LABELS: Record<string, string> = {
 
 function mergeRuntime(answer: ChatAnswer, payload: Record<string, any>): AnswerRuntime {
   const current = answer.runtime || { sources: [], steps: [] };
+  const has = (key: string) => Object.prototype.hasOwnProperty.call(payload, key);
   return {
     ...current,
     agent_id: payload.agent_id ?? current.agent_id,
@@ -31,8 +32,9 @@ function mergeRuntime(answer: ChatAnswer, payload: Record<string, any>): AnswerR
     context: payload.context ?? current.context,
     tool_confirmation: payload.tool_confirmation ?? current.tool_confirmation,
     memory: payload.memory ?? current.memory,
-    memory_proposal: payload.memory_proposal ?? current.memory_proposal,
-    memory_activity: payload.memory_activity ?? current.memory_activity,
+    memory_proposal: has('memory_proposal') ? payload.memory_proposal : current.memory_proposal,
+    memory_activity: has('memory_activity') ? payload.memory_activity : current.memory_activity,
+    postprocessing: payload.postprocessing ?? current.postprocessing,
     input: payload.input ?? current.input,
     voice_reply: payload.voice_reply ?? current.voice_reply,
   };

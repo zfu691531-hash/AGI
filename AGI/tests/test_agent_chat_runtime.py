@@ -425,6 +425,11 @@ def _integrated_service(monkeypatch, registry_snapshot, agent_version):
     service._providers_for_decision = lambda decision: (provider, None)
     service._execute_skills = lambda *args, **kwargs: []
     service._synthesize_voice_reply = lambda answer, req: None
+    service.scheduled_postprocessing = []
+    service._schedule_memory_postprocessing = lambda **kwargs: (
+        service.scheduled_postprocessing.append(kwargs)
+        or {"status": "queued", "memory": "queued", "reason": None}
+    )
 
     def save_message(session_uuid, user_id, role, content, **kwargs):
         saved.append({"role": role, "runtime": kwargs.get("runtime")})
@@ -477,6 +482,89 @@ def test_stream_chat_trace_matches_start_end_and_persisted_runtime(monkeypatch, 
     end = next(payload for event, payload in events if event == "message_end")
     for key in ("agent_id", "agent_name", "agent_version_id", "agent_version_number", "component_versions"):
         assert start[key] == end[key] == saved[-1]["runtime"][key]
+    assert end["postprocessing"]["status"] == "queued"
+    assert saved[-1]["runtime"]["postprocessing"]["status"] == "queued"
+    assert len(service.scheduled_postprocessing) == 1
+
+
+def test_stream_finishes_request_before_terminal_event_can_close_generator(
+    monkeypatch, registry_snapshot, agent_version,
+):
+    service, *_ = _integrated_service(monkeypatch, registry_snapshot, agent_version)
+    finished = []
+    monkeypatch.setattr(
+        "AGI.services.chat_service.request_control_service.finish",
+        lambda request_id, status: finished.append((request_id, status)),
+    )
+    request = ChatRequest(
+        message="写摘要",
+        agent_id="writing-agent",
+        client_request_id="request-1",
+    )
+
+    generator = service.stream_chat("u1", request)
+    terminal = None
+    for chunk in generator:
+        event, payload = _decode_events([chunk])[0]
+        if event == "message_end":
+            terminal = payload
+            generator.close()
+            break
+
+    assert terminal is not None
+    assert finished == [("request-1", "completed")]
+    assert len(service.scheduled_postprocessing) == 1
+
+
+@pytest.mark.parametrize("text", ["好", "好的。", "收到", "继续", "实时", "OK"])
+def test_memory_fast_path_skips_only_known_low_signal_turns(text):
+    assert AGIChatService._is_low_signal_memory_turn(text) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["我叫小王", "我住杭州", "我不吃辣", "花生过敏", "以后用中文回答", "请记住我的生日"],
+)
+def test_memory_fast_path_keeps_short_personal_facts(text):
+    assert AGIChatService._is_low_signal_memory_turn(text) is False
+
+
+def test_background_runtime_merge_preserves_concurrent_feedback(monkeypatch):
+    stored = {
+        "route": "cloud_fast",
+        "memory_feedback": {"outcome": "helpful"},
+        "timing": {"response_ms": 100},
+    }
+
+    class Message:
+        metadata_json = json.dumps(stored)
+
+        def update(self, **fields):
+            self.metadata_json = fields["metadata_json"]
+            return True
+
+    message = Message()
+    monkeypatch.setattr(
+        "AGI.services.chat_service.AGIMessage.find_one_by",
+        lambda **_kwargs: message,
+    )
+
+    AGIChatService._persist_postprocessing_runtime(
+        user_id="u1",
+        message_uuid="assistant-1",
+        runtime={
+            "timing": {"response_ms": 100, "postprocess_ms": 250},
+            "memory_activity": {"action": "unchanged"},
+            "memory_proposal": None,
+        },
+        postprocessing={"status": "completed", "memory": "completed", "duration_ms": 250},
+    )
+
+    merged = json.loads(message.metadata_json)
+    assert merged["route"] == "cloud_fast"
+    assert merged["memory_feedback"] == {"outcome": "helpful"}
+    assert merged["timing"]["postprocess_ms"] == 250
+    assert merged["postprocessing"]["status"] == "completed"
 
 
 @pytest.mark.parametrize("error", ["agent_not_published", "component_version_missing"])

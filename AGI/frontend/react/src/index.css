@@ -103,6 +103,7 @@ button { cursor: pointer; }
 }
 .generating { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); }
 .answer-details { margin-top: 10px; color: var(--muted); font-size: 11px; }
+.background-activity { display:inline-flex;align-items:center;gap:6px;margin-top:8px;color:var(--status);font-size:11px; }
 .agent-trace { margin-right: 8px; padding-right: 8px; border-right: 1px solid var(--line); }
 .answer-sources, .compact-tool-result { margin-top: 12px; color: var(--muted); font-size: 12px; }
 .answer-sources strong, .compact-tool-result strong { display: block; margin-bottom: 5px; color: var(--muted); font-size: 11px; font-weight: 600; }

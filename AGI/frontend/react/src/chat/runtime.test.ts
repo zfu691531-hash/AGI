@@ -70,6 +70,22 @@ describe('answer runtime reducer', () => {
     expect(next.runtime?.voice_reply?.playback_id).toBe('play-1');
   });
 
+  it('tracks background post-processing and accepts an explicit empty proposal', () => {
+    const pending = applyStreamEvent(answer('a'), 'message_end', {
+      answer: '完成',
+      postprocessing: { status: 'queued', memory: 'queued' },
+      memory_proposal: { proposal_id: 'proposal-1', proposed_content: '偏好中文' },
+    });
+    const completed = applyStreamEvent(pending, 'message_end', {
+      postprocessing: { status: 'completed', memory: 'completed', duration_ms: 120 },
+      memory_proposal: null,
+    });
+
+    expect(pending.runtime?.postprocessing?.status).toBe('queued');
+    expect(completed.runtime?.postprocessing?.status).toBe('completed');
+    expect(completed.runtime?.memory_proposal).toBeNull();
+  });
+
   it('marks an error as terminal and offers a scoped suggestion', () => {
     const failed = applyStreamEvent(answer('a'), 'error', { message: '实时来源不可用', route: 'cloud_search' });
 

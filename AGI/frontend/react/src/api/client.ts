@@ -173,6 +173,11 @@ export async function listMessages(sessionUuid: string) {
   return res.data;
 }
 
+export async function getMessage(messageUuid: string) {
+  const res = await request<ApiEnvelope<Message>>(`/agi/messages/${encodeURIComponent(messageUuid)}`);
+  return res.data;
+}
+
 export async function listRunRecords(filters: RunRecordFilters = {}) {
   const query = new URLSearchParams();
   Object.entries(filters).forEach(([key, value]) => { if (value !== undefined) query.set(key, String(value)); });
