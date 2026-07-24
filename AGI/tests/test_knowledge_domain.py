@@ -97,3 +97,45 @@ def test_agent_unbinding_reports_a_failed_persistence_update(monkeypatch):
 
     with pytest.raises(RuntimeError, match="knowledge_binding_write_failed"):
         KnowledgeService().unbind("user", "agent-1", "kb-1")
+
+
+def test_agent_runtime_resolves_only_currently_enabled_owned_bindings(monkeypatch):
+    enabled = type("Binding", (), {"knowledge_base_id": "kb-ready"})()
+    disabled_base = type("Binding", (), {"knowledge_base_id": "kb-disabled"})()
+    foreign = type("Binding", (), {"knowledge_base_id": "kb-foreign"})()
+    calls = []
+
+    monkeypatch.setattr(
+        "AGI.models.db.knowledge.AGIAgentKnowledgeBinding.find_by",
+        lambda **kwargs: [enabled, disabled_base, foreign],
+    )
+
+    def base_for_turn(**kwargs):
+        calls.append(kwargs)
+        base_id = kwargs["knowledge_base_id"]
+        if base_id == "kb-ready":
+            return type("Base", (), {"enabled": 1, "lifecycle_status": "active"})()
+        if base_id == "kb-disabled":
+            return type("Base", (), {"enabled": 0, "lifecycle_status": "active"})()
+        return None  # A binding can never confer access to another user's base.
+
+    monkeypatch.setattr("Sophie.knowledge.retrieval.AGIKnowledgeBase.find_one_by", base_for_turn)
+
+    assert AgentKnowledgeRuntime.authorized_base_ids("user-a", "agent-a") == ("kb-ready",)
+    assert all(call["user_id"] == "user-a" for call in calls)
+
+
+def test_agent_runtime_rechecks_binding_scope_before_every_retrieval(monkeypatch):
+    runtime = AgentKnowledgeRuntime()
+    calls = []
+    monkeypatch.setattr(runtime, "authorized_base_ids", lambda *_args: ("kb-1",))
+
+    class Retriever:
+        def retrieve_for_bases(self, *args):
+            calls.append(args)
+            return RetrievalResult(query="项目", citations=())
+
+    monkeypatch.setattr("Sophie.knowledge.retrieval.KnowledgeRetriever", Retriever)
+    runtime.retrieve("user", "agent", "项目", top_k=3)
+
+    assert calls == [("user", ("kb-1",), "项目", 3)]

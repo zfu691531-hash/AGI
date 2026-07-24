@@ -47,6 +47,36 @@ class ContextAssemblerTest(unittest.TestCase):
         self.assertIn("用户喜欢简短中文回答", assembler.compile(pack, for_cloud=False))
         self.assertEqual(assembler.compile(pack, for_cloud=True), "")
 
+    @patch("Sophie.context.assembler.CognitiveMemoryService")
+    def test_default_reader_uses_authoritative_cognitive_memory_only(self, memory_service):
+        canonical = SimpleNamespace(
+            memory_id="cognitive-1", user_id="u1", memory_type="preference",
+            title="回答偏好", content="用户偏好简洁中文", importance=.9,
+            status="active", source_message_id="message-1",
+        )
+        memory_service.return_value.authorized_memories.return_value = {"cognitive-1": canonical}
+
+        pack = SophieContextAssembler().assemble(
+            user_id="u1", session_uuid="s1", query="按照我的回答偏好处理", skill_results=[]
+        )
+
+        memory_service.return_value.authorized_memories.assert_called_once_with("u1", None)
+        self.assertEqual([item.item_id for item in pack.items], ["cognitive-1"])
+
+    @patch("Sophie.context.assembler.CognitiveMemoryService")
+    def test_authoritative_reader_excludes_deleted_memory(self, memory_service):
+        deleted = SimpleNamespace(
+            memory_id="deleted-1", user_id="u1", memory_type="preference",
+            title="旧偏好", content="回答偏好英文", importance=1.0, status="deleted",
+        )
+        memory_service.return_value.authorized_memories.return_value = {"deleted-1": deleted}
+
+        pack = SophieContextAssembler().assemble(
+            user_id="u1", session_uuid="s1", query="按照我的回答偏好处理", skill_results=[]
+        )
+
+        self.assertEqual(pack.items, ())
+
     def test_broad_conversation_words_do_not_trigger_memory(self):
         reader = unittest.mock.Mock()
         assembler = SophieContextAssembler(memory_reader=reader)

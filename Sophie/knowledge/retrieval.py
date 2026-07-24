@@ -112,11 +112,33 @@ class KnowledgeRetriever:
 
 
 class AgentKnowledgeRuntime:
-    def retrieve(self, user_id: str, agent_id: str, query: str, top_k: int = 6) -> RetrievalResult:
+    @staticmethod
+    def authorized_base_ids(user_id: str, agent_id: str) -> tuple[str, ...]:
+        """Resolve the *current* knowledge scope for one agent turn.
+
+        Bindings are runtime authorization, not a property copied into an Agent
+        version.  Resolve them immediately before retrieval so an unbind or
+        base disable takes effect for the next turn, while the retriever keeps
+        its own document-ready check as a defense in depth layer.
+        """
         from AGI.models.db.knowledge import AGIAgentKnowledgeBinding
-        bindings = AGIAgentKnowledgeBinding.find_by(user_id=user_id, agent_id=agent_id, enabled=1, limit=100)
+
+        bindings = AGIAgentKnowledgeBinding.find_by(
+            user_id=user_id, agent_id=agent_id, enabled=1, limit=100,
+        )
+        allowed: list[str] = []
+        for binding in bindings:
+            base = AGIKnowledgeBase.find_one_by(
+                user_id=user_id, knowledge_base_id=binding.knowledge_base_id,
+            )
+            if base is None or not base.enabled or base.lifecycle_status == "deleted":
+                continue
+            allowed.append(binding.knowledge_base_id)
+        return tuple(dict.fromkeys(allowed))
+
+    def retrieve(self, user_id: str, agent_id: str, query: str, top_k: int = 6) -> RetrievalResult:
         return KnowledgeRetriever().retrieve_for_bases(
-            user_id, tuple(binding.knowledge_base_id for binding in bindings), query, top_k,
+            user_id, self.authorized_base_ids(user_id, agent_id), query, top_k,
         )
 
     @staticmethod

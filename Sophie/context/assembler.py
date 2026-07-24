@@ -2,7 +2,7 @@ import re
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from AGI.models.db.memory import AGIMemoryItem
+from AGI.memory.service import CognitiveMemoryService
 from AGI.services.memory_service import AGIMemoryService
 from AGI.skills.core.base import SkillResult
 from Sophie.context.schemas import ContextItem, ContextKind, ContextPack, Sensitivity
@@ -15,6 +15,12 @@ class SophieContextAssembler:
     This deliberately uses local database reads and simple scoring. It provides a
     stable ContextPack boundary so hybrid/vector retrieval and reranking can be
     introduced later without changing the chat runtime contract.
+
+    The former ``AGIMemoryItem`` table is deliberately not a context source.
+    It remains an old-runtime compatibility/migration store, while cognitive
+    memory is the sole authority for new turns.  This matters even on the
+    fallback lexical path: a deleted memory or a revoked global grant must not
+    reappear merely because a stale legacy row still exists.
     """
 
     MEMORY_PATTERNS = (
@@ -36,7 +42,7 @@ class SophieContextAssembler:
         memory_min_score: float = 1.5,
         context_char_budget: int = 8000,
     ):
-        self.memory_reader = memory_reader or AGIMemoryItem.find_by
+        self.memory_reader = memory_reader or self._authoritative_memory_reader
         self.safety_gate = safety_gate or LocalSafetyGate()
         self.memory_limit = memory_limit
         self.memory_min_score = memory_min_score
@@ -61,6 +67,17 @@ class SophieContextAssembler:
             memory_needed=memory_needed,
             knowledge_needed=knowledge_needed,
         )
+
+    @staticmethod
+    def _authoritative_memory_reader(*, user_id: str, **_kwargs) -> Iterable[Any]:
+        """Compatibility-shaped reader backed only by cognitive memory.
+
+        ``SophieContextAssembler`` still accepts the old reader signature for
+        focused tests and for the transitional chat adapter.  Production reads
+        never consult ``AGIMemoryItem``; authorization is recomputed from SQL
+        immediately before recall by ``CognitiveMemoryService``.
+        """
+        return CognitiveMemoryService().authorized_memories(user_id, None).values()
 
     def compile(self, pack: ContextPack, *, for_cloud: bool) -> str:
         selected = [item for item in pack.items if not for_cloud or item.cloud_allowed]
@@ -108,7 +125,7 @@ class SophieContextAssembler:
             row_user_id = getattr(row, "user_id", None)
             if row_user_id is not None and str(row_user_id) != str(user_id):
                 continue
-            if getattr(row, "superseded_by", None):
+            if getattr(row, "superseded_by", None) or getattr(row, "status", "active") != "active":
                 continue
             content = str(getattr(row, "content", "") or "")
             title = str(getattr(row, "title", "") or "")
@@ -136,7 +153,11 @@ class SophieContextAssembler:
     @staticmethod
     def _memory_item(row: Any, score: float) -> ContextItem:
         content = AGIMemoryService._sanitize_recalled_content(str(getattr(row, "content", "") or ""))
-        memory_uuid = str(getattr(row, "memory_uuid", "") or getattr(row, "id", "memory"))
+        memory_uuid = str(
+            getattr(row, "memory_id", "")
+            or getattr(row, "memory_uuid", "")
+            or getattr(row, "id", "memory")
+        )
         return ContextItem(
             item_id=memory_uuid,
             kind=ContextKind.MEMORY,
@@ -148,7 +169,7 @@ class SophieContextAssembler:
             score=score,
             metadata={
                 "memory_type": getattr(row, "memory_type", "memory"),
-                "source_id": getattr(row, "source_id", None),
+                "source_id": getattr(row, "source_message_id", None) or getattr(row, "source_id", None),
             },
         )
 
