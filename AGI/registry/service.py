@@ -208,7 +208,13 @@ class RegistryService:
 
     def test_draft(self, component_id: str):
         from AGI.registry.validation import safe_draft_test
-        draft = self.get_draft(component_id)
+        # Locked system prompts are inspectable/testable Registry components,
+        # even though their source is code-owned and cannot be saved as a user
+        # draft.  Testing them must not manufacture an editable draft.
+        draft = self.get_draft(component_id) or next(
+            (item for item in self.get_current_snapshot().components if item.component_id == component_id),
+            None,
+        )
         if draft is None:
             return {"ok": False, "errors": [{"code": "draft_not_found", "message": "草稿不存在。"}]}
         result = safe_draft_test(draft, self._published_lookup())

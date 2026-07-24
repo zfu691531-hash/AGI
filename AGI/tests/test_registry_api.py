@@ -72,6 +72,23 @@ def test_system_component_can_be_copied_to_user_draft():
     assert response.json()["data"]["component_id"] != "system-skill"
 
 
+def test_locked_system_prompt_can_be_viewed_tested_and_copied_but_not_edited():
+    from AGI.registry.schemas import RegistryComponentDraft
+    system_prompt = RegistryComponentDraft(
+        component_id="locked-prompt", component_type="prompt", origin="system", name="Locked",
+        config={"content": "code-owned", "scope": {"route": "chat"}, "locked": True},
+    )
+    snapshot = RegistrySnapshot(snapshot_id="code-default", components=(system_prompt,))
+    service = RegistryService(InMemoryRegistryStore(snapshot), RegistryRuntime(snapshot))
+    app = FastAPI(); app.include_router(router, prefix="/agi"); app.dependency_overrides[get_registry_service] = lambda: service
+    api = TestClient(app)
+
+    assert api.get("/agi/registry/components/locked-prompt").json()["data"]["config"]["locked"] is True
+    assert api.post("/agi/registry/components/locked-prompt/test").json()["data"]["ok"] is True
+    assert api.post("/agi/registry/components/locked-prompt/copy").json()["data"]["origin"] == "user"
+    assert api.put("/agi/registry/components/locked-prompt/draft", json=system_prompt.model_dump()).status_code == 422
+
+
 def test_observability_status_components_cannot_be_copied_as_executable_drafts():
     snapshot = RegistrySnapshot(snapshot_id="code-default", components=(
         __import__('AGI.registry.schemas', fromlist=['RegistryComponentDraft']).RegistryComponentDraft(component_id="trace", component_type="trace", origin="system", name="Trace", config={"asset_ref": "message-metadata"}),

@@ -88,7 +88,7 @@ def build_builtin_capability_drafts():
 def build_code_default_snapshot() -> RegistrySnapshot:
     from AGI.registry.schemas import RegistryComponentDraft
     components = (
-        RegistryComponentDraft(component_id="default-chat", component_type="prompt", origin="system", name="Sophie 默认对话", config={"content": "你是 Sophie，本地优先的个人助手。", "scope": {"route": "chat"}}),
+        RegistryComponentDraft(component_id="default-chat", component_type="prompt", origin="system", name="Sophie 默认对话", config={"content": "你是 Sophie，本地优先的个人助手。", "scope": {"route": "chat"}, "locked": True}),
         RegistryComponentDraft(component_id="model", component_type="model", origin="system", name="本地 Qwen", config={"asset_ref": "qwen3:8b"}),
         RegistryComponentDraft(component_id="provider", component_type="provider", origin="system", name="本地 Ollama", config={"asset_ref": "ollama"}),
         RegistryComponentDraft(component_id="router", component_type="router", origin="system", name="默认路由", config={"asset_ref": "sophie-router"}),
