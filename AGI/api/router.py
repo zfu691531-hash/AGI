@@ -18,6 +18,7 @@ from AGI.config import agi_settings
 from AGI.models.db.drawing import AGIDrawingOutput
 from AGI.models.db.message import AGIMessage
 from AGI.models.db.cognitive_memory import AGIMemorySessionScope
+from AGI.memory.service import CognitiveMemoryService
 from AGI.models.db.skill import AGISkillRun
 from AGI.models.schemas import (
     ChatRequest,
@@ -43,7 +44,6 @@ from AGI.services.task_service import AGITaskService, TaskTransitionError
 from AGI.services.run_record_service import RunRecordService
 from AGI.services.tool_gateway import tool_gateway
 from AGI.registry.runtime import registry_runtime
-from AGI.services.vector_service import AGIVectorService
 from AGI.services.voice_input_service import VoiceInputError
 from AGI.services.request_control_service import request_control_service
 from AGI.skills.defaults import build_default_skill_registry
@@ -439,8 +439,10 @@ def list_drawings(
 
 @router.post("/memory/reindex")
 def reindex_memory(req: ReindexRequest, user_id: str = Depends(get_sophie_local_user_id)):
-    synced = AGIVectorService().reindex_pending(limit=req.limit, user_id=user_id)
-    return {"data": {"synced": synced}}
+    # Preserve the old URL while making the cognitive index coordinator the
+    # only writable index path.  ``agi_memory_items`` is migration/read-only.
+    processed = CognitiveMemoryService().indexer.retry_pending(limit=req.limit)
+    return {"data": {"processed": processed, "legacy_store": "read_only"}}
 
 
 @router.get("/memory/short-term/{session_uuid}")
@@ -462,4 +464,8 @@ def recall_memory(
     user_id: str = Depends(get_sophie_local_user_id),
     limit: int = Query(8, ge=1, le=30),
 ):
-    return {"data": AGIVectorService().recall(query=query, user_id=user_id, session_uuid=session_uuid, top_k=limit)}
+    scope = AGIMemorySessionScope.find_one_by(user_id=user_id, session_uuid=session_uuid) if session_uuid else None
+    items, trace = CognitiveMemoryService().recall(
+        user_id, query, scope.agent_id if scope else None, limit=limit,
+    )
+    return {"data": [item.model_dump() for item in items], "trace": trace, "legacy_store": "read_only"}

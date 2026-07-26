@@ -1,4 +1,3 @@
-import json
 import logging
 import re
 import threading
@@ -7,10 +6,16 @@ from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from AGI.config import agi_settings
+# Import-only compatibility symbols.  Neither model nor its vector service is
+# used by AGIMemoryService's runtime paths.
 from AGI.models.db.memory import AGIMemoryItem
 from AGI.models.db.message import AGIMessage
+from AGI.models.db.cognitive_memory import AGIMemorySessionScope
+from AGI.memory.service import CognitiveMemoryService
 from AGI.prompts import AGI_SYSTEM_PROMPT
 from AGI.services.memory_extraction_service import MemoryExtractionService
+# Kept as an import-only compatibility symbol for extensions that used to
+# patch this module.  AGIMemoryService never constructs or calls it.
 from AGI.services.vector_service import AGIVectorService
 from AGI.stores.redis_short_memory import RedisShortMemoryStore
 from Base.Ai.base import AssistantMessages, SystemMessages, UserMessages
@@ -37,14 +42,18 @@ class AGIMemoryService:
     def __init__(
         self,
         redis_store: RedisShortMemoryStore = None,
-        vector_service: AGIVectorService = None,
+        vector_service=None,
         extraction_service: MemoryExtractionService = None,
         enable_long_memory: bool = True,
     ):
         self.redis_store = redis_store or RedisShortMemoryStore()
-        self.long_memory_enabled = enable_long_memory
-        self.vector_service = (vector_service or AGIVectorService()) if enable_long_memory else None
-        self.extraction_service = (extraction_service or MemoryExtractionService()) if enable_long_memory else None
+        # ``agi_memory_items`` is an import-only legacy store.  In particular,
+        # never initialise its vector client here: a compatibility caller must
+        # not be able to make it the default recall/write path again.
+        self.long_memory_enabled = False
+        self.vector_service = None
+        self.extraction_service = extraction_service if enable_long_memory else None
+        self.cognitive_memory = CognitiveMemoryService()
 
     def build_messages(
         self,
@@ -57,13 +66,8 @@ class AGIMemoryService:
         current_message_uuid: str | None = None,
     ) -> tuple[list, list]:
         recalled = []
-        if include_long_memory and self.long_memory_enabled:
-            recalled = self.vector_service.recall(
-                query=current_input,
-                user_id=user_id,
-                session_uuid=session.session_uuid,
-                top_k=agi_settings.recall_top_k,
-            )
+        if include_long_memory:
+            logger.info("Legacy long-memory recall suppressed; cognitive context provider is authoritative")
         redis_recent = self.redis_store.get_recent_messages(user_id, session.session_uuid)
         if not redis_recent:
             redis_recent = [
@@ -199,30 +203,29 @@ class AGIMemoryService:
         source_type: str = None,
         metadata: Dict[str, Any] = None,
         importance: float = 0.5,
-    ) -> AGIMemoryItem:
+    ):
+        """Compatibility adapter for retired legacy writers.
+
+        This deliberately creates a *pending cognitive proposal*, never an
+        ``AGIMemoryItem``.  It preserves older callers such as drawing while
+        requiring the same review/confirmation gate as chat memory.
+        """
+        del source_type, metadata, importance
+        # Read-only migration lookup preserves idempotent behaviour for callers
+        # that still hold an old source ID.  It never writes or reindexes the
+        # legacy store.
         if source_id:
             existing = AGIMemoryItem.find_by(user_id=user_id, source_id=source_id, limit=1)
             if existing:
                 return existing[0]
-
-        item = AGIMemoryItem(
-            user_id=user_id,
-            session_uuid=session_uuid,
-            memory_type=memory_type,
-            title=title[:255] if title else None,
-            content=content,
-            source_id=source_id,
-            source_type=source_type,
-            metadata_json=json.dumps(metadata or {}, ensure_ascii=False),
-            importance=importance,
-            vector_status="pending",
+        scope = AGIMemorySessionScope.find_one_by(user_id=user_id, session_uuid=session_uuid)
+        agent_id = scope.agent_id if scope else None
+        return self.cognitive_memory.propose(
+            user_id, agent_id, content,
+            source_message_id=source_id,
+            title=title or content[:80], memory_type=memory_type, level=1,
+            confidence=.75,
         )
-        item.save()
-        if self.vector_service is not None:
-            self.vector_service.sync_memory(item)
-        else:
-            item.update(vector_status="skipped")
-        return item
 
     @staticmethod
     def should_promote_user_memory(text: str) -> bool:
@@ -242,10 +245,12 @@ class AGIMemoryService:
         """Persist explicit memories locally; optionally enrich them with async extraction."""
         if not self.should_promote_user_memory(user_message.content):
             return
-        if not self.long_memory_enabled:
-            if not self.should_persist_explicit_memory(user_message.content):
-                return
-            self._promote_explicit_local(user_id, session_uuid, user_message)
+        # The no-provider compatibility path still requires an explicit user
+        # request and lands in a *proposal*, never a legacy record.  Full jury
+        # extraction remains a controlled post-answer background stage.
+        if self.extraction_service is None:
+            if self.should_persist_explicit_memory(user_message.content):
+                self._promote_explicit_local(user_id, session_uuid, user_message)
             return
         thread = threading.Thread(
             target=self._async_extract_and_save,

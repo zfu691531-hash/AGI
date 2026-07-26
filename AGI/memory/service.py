@@ -387,6 +387,20 @@ class CognitiveMemoryService:
             })
         except MemorySafetyViolation:
             return None
+        # A post-answer retry (or a legacy compatibility caller) must not make
+        # a second pending proposal for the same source turn and scope.  Keep
+        # confirmation as the sole write authority.
+        if source_message_id:
+            existing = AGIMemoryProposalRow.find_by(
+                user_id=user_id, source_message_id=source_message_id, limit=20,
+                order_by="created_at", order="DESC",
+            )
+            for row in existing:
+                if row.agent_id == agent_id and row.status in {"pending", "confirmed"}:
+                    return MemoryProposal(**{
+                        **row.model_dump(exclude={"id", "decided_at"}),
+                        "created_at": str(row.created_at) if row.created_at else None,
+                    })
         proposal = MemoryProposal(
             proposal_id=uuid.uuid4().hex, user_id=user_id, agent_id=agent_id,
             proposed_content=safe["content"][:12000], proposed_title=safe["title"][:255],
