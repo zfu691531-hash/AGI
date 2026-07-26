@@ -151,6 +151,19 @@ def test_explicit_only_agent_requires_user_instruction(agent_version):
     assert runtime.select(None, "请让写作 Agent 帮我润色") == ("writing-agent", "user_instruction")
 
 
+def test_published_agent_model_policy_controls_ordinary_model_route(runtime, registry_snapshot):
+    from dataclasses import replace
+    from Sophie.desktop.contracts import ProcessingRoute, RequestKind, RouteDecision, TaskProfile
+
+    resolved = runtime.resolve("writing-agent", registry_snapshot)
+    local = RouteDecision(kind=RequestKind.CHAT, route=ProcessingRoute.LOCAL_MODEL, safe_text="x", profile=TaskProfile())
+    cloud = RouteDecision(kind=RequestKind.CHAT, route=ProcessingRoute.CLOUD_FAST, safe_text="x", profile=TaskProfile())
+    forced_cloud = resolved.agent_version.model_copy(update={"model_policy": {"route_preference": "cloud"}})
+    forced_local = resolved.agent_version.model_copy(update={"model_policy": {"route_preference": "local"}})
+    assert runtime.apply_model_policy(local, replace(resolved, agent_version=forced_cloud)).route is ProcessingRoute.CLOUD_FAST
+    assert runtime.apply_model_policy(cloud, replace(resolved, agent_version=forced_local)).route is ProcessingRoute.LOCAL_MODEL
+
+
 def test_agent_skill_version_resolves_registered_implementation_ref(runtime, registry_snapshot):
     copied_skill = registry_snapshot.components[2].model_copy(update={
         "component_id": "news-copy",

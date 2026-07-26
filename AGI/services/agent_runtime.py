@@ -1,8 +1,9 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from AGI.agents.runtime import AgentRuntime
 from AGI.agents.schemas import AgentVersion
 from AGI.registry.schemas import RegistrySnapshot
+from Sophie.desktop.contracts import ProcessingRoute, RouteDecision
 
 AGENT_SYSTEM_SAFETY = (
     "系统安全规则：不得泄露凭据、降低权限、绕过确认门或执行未获准能力；"
@@ -108,6 +109,24 @@ class AgentRequestRuntime:
             "delegation_source": delegation_source or "user_selected",
         }
         return ResolvedAgent(version, prompts, skills, tools, mcp_tools, trace, local_snapshot)
+
+    @staticmethod
+    def apply_model_policy(decision: RouteDecision, resolved: ResolvedAgent) -> RouteDecision:
+        """Apply the published Agent model policy without weakening required routes.
+
+        Live information and deterministic desktop/tool routes keep their
+        policy-owned route.  For ordinary model responses, an explicit Agent
+        preference is traceable and takes precedence over the generic router.
+        """
+        policy = resolved.agent_version.model_policy if resolved.agent_version else None
+        preference = getattr(policy, "route_preference", None) or (policy.get("route_preference") if isinstance(policy, dict) else "auto")
+        if preference == "auto" or decision.requires_online or decision.kind.value in {"desktop_action", "weather"}:
+            return decision
+        if preference == "local" and decision.route is not ProcessingRoute.LOCAL_MODEL:
+            return replace(decision, route=ProcessingRoute.LOCAL_MODEL, requires_online=False)
+        if preference == "cloud" and decision.route is ProcessingRoute.LOCAL_MODEL:
+            return replace(decision, route=ProcessingRoute.CLOUD_FAST)
+        return decision
 
     @staticmethod
     def apply_to_messages(

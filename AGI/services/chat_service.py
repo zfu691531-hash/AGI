@@ -79,7 +79,7 @@ class AGIChatService:
         )
         self.memory_service.save_message_to_short_memory(user_message)
 
-        decision = self.sophie_orchestrator.route(req.message)
+        decision = self.agent_request_runtime.apply_model_policy(self.sophie_orchestrator.route(req.message), resolved_agent)
         if resolved_agent.agent_version and decision.kind.value == "desktop_action":
             return self._blocked_agent_capability(session.session_uuid, user_id, resolved_agent.trace, registry_trace, self._input_trace(req))
         if resolved_agent.agent_version and decision.kind.value == "weather" and not tool_gateway.supports_weather(resolved_agent, snapshot):
@@ -310,7 +310,7 @@ class AGIChatService:
             # A suggestion is informational only. The current turn deliberately
             # remains pinned to Sophie unless the user selected an Agent.
             yield self._event("agent_suggestion", suggestion)
-        decision = self.sophie_orchestrator.route(req.message)
+        decision = self.agent_request_runtime.apply_model_policy(self.sophie_orchestrator.route(req.message), resolved_agent)
         if resolved_agent.agent_version and decision.kind.value == "desktop_action":
             session = self.session_service.get_or_create(user_id, req.session_uuid, model_name=req.model_name)
             try:
