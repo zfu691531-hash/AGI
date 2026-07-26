@@ -1604,6 +1604,7 @@ class AGIChatService:
             "degraded": result.degraded,
             "degradation_reason": result.degradation_reason,
             "citations": [item.model_dump(exclude={"content"}) for item in result.citations],
+            "authorization": result.authorization.model_dump() if result.authorization else None,
         }
 
     @staticmethod
