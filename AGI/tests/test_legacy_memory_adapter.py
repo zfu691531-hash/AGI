@@ -7,9 +7,14 @@ from AGI.services.memory_service import AGIMemoryService
 
 def test_legacy_writer_becomes_pending_cognitive_proposal():
     service = AGIMemoryService(redis_store=object(), enable_long_memory=False)
-    with patch("AGI.services.memory_service.AGIMemoryItem.find_by", return_value=[]), patch.object(
-        service.cognitive_memory, "propose", return_value=object()
-    ) as propose:
+    with (
+        patch("AGI.services.memory_service.AGIMemoryItem.find_by", return_value=[]),
+        patch(
+            "AGI.services.memory_service.AGIMemorySessionScope.find_one_by",
+            return_value=None,
+        ),
+        patch.object(service.cognitive_memory, "propose", return_value=object()) as propose,
+    ):
         result = service.create_memory("u1", "s1", "fact", "title", "content", source_id="message-1")
 
     assert result is not None
