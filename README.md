@@ -3,6 +3,8 @@
 项目方向、阶段划分和当前进度统一记录在 [Sophie 项目总纲](docs/SOPHIE_PROJECT_MASTER_PLAN.md)。
 模块边界、兼容约束和“Agent 界微信”的渐进演进路径见
 [Sophie 仓库与目标架构](docs/architecture/REPOSITORY_MAP.md)。
+多人并行开发、模块所有权和合并门禁见
+[二阶段多人开发架构](docs/architecture/PHASE2_MULTI_DEVELOPER_ARCHITECTURE.md)。
 
 ### 现在可以做什么
 
