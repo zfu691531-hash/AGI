@@ -42,9 +42,9 @@ def build_capabilities() -> dict:
     return {
         "chat": {
             "enabled": True,
-            "provider": "ollama",
-            "model": "qwen3:8b",
-            "reason": "",
+            "provider": "deepseek/qwen",
+            "model": "cloud-auto",
+            "reason": "默认使用云端；鉴权值由本地安全门脱敏，不进入模型请求。",
         },
         "desktop": {
             "enabled": sys.platform == "darwin",
@@ -81,7 +81,7 @@ def build_capabilities() -> dict:
         "realtime_voice": {
             "enabled": realtime_voice_ready,
             "provider": "livekit/sherpa-onnx/kokoro",
-            "model": agi_settings.realtime_voice_llm_model,
+            "model": "cloud-auto",
             "reason": "" if realtime_voice_ready else "需要 LiveKit、Sherpa-ONNX 流式模型和 Kokoro 本地音色运行时。",
         },
         "documents": {

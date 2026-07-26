@@ -1,8 +1,12 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from AGI.models.schemas import ChatRequest
+from AGI.registry.schemas import RegistrySnapshot
+from AGI.services.agent_runtime import ResolvedAgent
 from AGI.services.chat_service import AGIChatService
+from Sophie.desktop.contracts import ProcessingRoute
 from Sophie.desktop.router import SophieRequestRouter
 
 
@@ -20,7 +24,7 @@ class ChatProviderSelectionTest(unittest.TestCase):
         self.assertTrue(request.enable_voice_reply)
         self.assertEqual(request.voice, "zh_female")
 
-    def test_normal_chat_selects_cloud_fast_before_local_fallback(self):
+    def test_normal_chat_uses_a_second_cloud_provider_before_any_local_model(self):
         service = AGIChatService.__new__(AGIChatService)
         decision = SophieRequestRouter().route("你是谁？")
 
@@ -28,7 +32,17 @@ class ChatProviderSelectionTest(unittest.TestCase):
             primary, fallback = service._providers_for_decision(decision)
 
         self.assertEqual(primary[0], "deepseek")
-        self.assertEqual(fallback, ("local", "qwen3:8b"))
+        self.assertEqual(fallback, ("qwen", None))
+
+    def test_reasoning_chat_uses_deepseek_as_cloud_fallback(self):
+        service = AGIChatService.__new__(AGIChatService)
+        decision = SophieRequestRouter().route("请深入分析这个复杂问题")
+
+        with patch("AGI.services.chat_service.create_chat_provider", side_effect=lambda name, model=None: (name, model)):
+            primary, fallback = service._providers_for_decision(decision)
+
+        self.assertEqual(primary, ("qwen", None))
+        self.assertEqual(fallback, ("deepseek", None))
 
     def test_realtime_search_selects_qwen_without_local_fallback(self):
         service = AGIChatService.__new__(AGIChatService)
@@ -39,6 +53,41 @@ class ChatProviderSelectionTest(unittest.TestCase):
 
         self.assertEqual(primary[0], "qwen")
         self.assertIsNone(fallback)
+
+    def test_capability_planner_uses_cloud_primary_provider(self):
+        service = AGIChatService.__new__(AGIChatService)
+        captured = {}
+        service.autonomous_capability_runtime = SimpleNamespace(
+            has_relevant_binding=lambda *_args: True,
+            run=lambda provider, *_args, **_kwargs: captured.setdefault("provider", provider),
+        )
+        snapshot = RegistrySnapshot(snapshot_id="snap", components=())
+        resolved = ResolvedAgent(None, (), (), (), (), {}, snapshot)
+        decision = SophieRequestRouter().route("统计这段文字")
+
+        with patch(
+            "AGI.services.chat_service.create_chat_provider",
+            side_effect=lambda name, model=None: (name, model),
+        ), patch.object(service, "_desktop_permission_mode", return_value="unset"):
+            result = service._plan_autonomous_capabilities(
+                "u1", "s1", "m1", decision.safe_text,
+                resolved, snapshot, {}, decision,
+            )
+
+        self.assertEqual(result, ("deepseek", None))
+        self.assertEqual(captured["provider"], ("deepseek", None))
+
+    def test_cloud_provider_fallback_keeps_cloud_route(self):
+        service = AGIChatService.__new__(AGIChatService)
+        decision = SophieRequestRouter().route("你是谁？")
+
+        class QwenProvider:
+            model_name = "qwen"
+
+        self.assertEqual(
+            service._effective_route(decision, QwenProvider()),
+            ProcessingRoute.CLOUD_FAST.value,
+        )
 
     def test_realtime_search_instructions_require_clickable_sources(self):
         service = AGIChatService.__new__(AGIChatService)

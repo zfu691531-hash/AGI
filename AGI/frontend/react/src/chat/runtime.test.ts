@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ChatAnswer } from '../types';
-import { applyStreamEvent, formatAgentTrace, formatRouteSummary, repairSuggestion, visibleSources } from './runtime';
+import { applyStreamEvent, formatAgentTrace, formatRouteSummary, repairSuggestion, visibleRuntimeSources, visibleSources } from './runtime';
 
 const answer = (id: string): ChatAnswer => ({
   message_uuid: id,
@@ -100,6 +100,33 @@ describe('answer runtime reducer', () => {
       { title: '缺失' },
       { title: '危险', url: 'javascript:alert(1)' },
     ])).toEqual([{ title: '有效', url: 'https://example.com' }]);
+  });
+
+  it('recovers knowledge citation cards from the persisted knowledge trace', () => {
+    const sources = visibleRuntimeSources({
+      route: 'local_model',
+      sources: [],
+      steps: [],
+      knowledge: {
+        citations: [{
+          citation_id: 'K1',
+          filename: 'BGE-M3.pdf',
+          page_number: 8,
+          chunk_id: 'chunk-1',
+        }],
+      },
+    });
+
+    expect(sources).toEqual([{
+      title: 'BGE-M3.pdf',
+      url: null,
+      source_type: 'knowledge_document',
+      metadata: expect.objectContaining({
+        citation_id: 'K1',
+        page_number: 8,
+        chunk_id: 'chunk-1',
+      }),
+    }]);
   });
 
   it('formats routes in plain Chinese', () => {

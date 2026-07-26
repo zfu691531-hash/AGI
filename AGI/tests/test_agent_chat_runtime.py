@@ -118,6 +118,28 @@ def test_selected_agent_adds_personality_and_resolves_fixed_components(runtime, 
     }
 
 
+def test_literal_first_line_personality_rule_is_enforced_for_small_models(
+    runtime, registry_snapshot, agent_version,
+):
+    version = agent_version.model_copy(update={
+        "personality": AgentPersonality(
+            instructions="每次回答第一行必须写 FLOW_AGENT_OK；其余内容简洁。",
+            tone="professional",
+            answer_density="brief",
+        ),
+    })
+    runtime.agent_runtime.load(version)
+    resolved = runtime.resolve("writing-agent", registry_snapshot)
+
+    answer = runtime.enforce_output_contract("知识库答案", resolved)
+    already_valid = runtime.enforce_output_contract(
+        "FLOW_AGENT_OK\n\n知识库答案", resolved,
+    )
+
+    assert answer == "FLOW_AGENT_OK\n\n知识库答案"
+    assert already_valid == "FLOW_AGENT_OK\n\n知识库答案"
+
+
 def test_sophie_suggests_but_never_silently_delegates_to_matching_agent(agent_version):
     published = AgentRuntime()
     published.load(agent_version.model_copy(update={

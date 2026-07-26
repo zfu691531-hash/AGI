@@ -5,6 +5,7 @@ from AGI.skills.builtin.news_research_skill import NewsResearchSkill
 from AGI.skills.core.base import SkillContext
 from Sophie.desktop.contracts import RequestKind
 from Sophie.desktop.router import SophieRequestRouter
+from Sophie.security.local_gate import LocalSafetyGate
 
 
 class LocalChatAndNewsResponder:
@@ -19,19 +20,20 @@ class LocalChatAndNewsResponder:
         news_skill: NewsResearchSkill | None = None,
         router: SophieRequestRouter | None = None,
     ):
-        self.chat_provider = chat_provider or create_chat_provider("local", "qwen3:8b")
+        self.chat_provider = chat_provider or create_chat_provider("deepseek")
         self.news_skill = news_skill
         self.router = router or SophieRequestRouter()
 
     def __call__(self, text: str) -> str:
         decision = self.router.route(text)
+        safe_text = LocalSafetyGate().inspect(text).safe_text
         if decision.kind is RequestKind.NEWS:
             skill = self.news_skill or NewsResearchSkill()
             result = skill.run(
                 SkillContext(
                     user_id="local-voice",
                     session_uuid=None,
-                    user_input=text,
+                    user_input=safe_text,
                     is_online_search=True,
                 )
             )
@@ -44,13 +46,13 @@ class LocalChatAndNewsResponder:
                 },
                 {
                     "role": "user",
-                    "content": f"请用适合语音播报的方式简要回答：{text}",
+                    "content": f"请用适合语音播报的方式简要回答：{safe_text}",
                 },
             ]
         else:
             messages = [
                 {"role": "system", "content": self.SYSTEM_PROMPT},
-                {"role": "user", "content": text},
+                {"role": "user", "content": safe_text},
             ]
         answer = self.chat_provider.chat(
             messages,

@@ -31,7 +31,11 @@ class DeepSeekChatProvider:
         if llm is None:
             from Base.Ai.llms.deepseekLlm import create_deepseek_llm
 
-            llm = create_deepseek_llm(model=model_name) if model_name else create_deepseek_llm()
+            llm = (
+                create_deepseek_llm(model=model_name, client_max_retries=0)
+                if model_name
+                else create_deepseek_llm(client_max_retries=0)
+            )
         self.llm = llm
 
     @property

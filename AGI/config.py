@@ -39,7 +39,7 @@ class AGISettings(BaseEnvSettings):
     voice_input_max_bytes: int = 25 * 1024 * 1024
     voice_input_max_seconds: int = 120
     voice_refinement_enabled: bool = True
-    voice_refinement_model: str = "qwen3:8b"
+    voice_refinement_model: str = "cloud-auto"
     voice_refinement_timeout_seconds: float = 20.0
     voice_tts_binary_path: str = ""
     voice_tts_model_path: str = ""
@@ -55,7 +55,7 @@ class AGISettings(BaseEnvSettings):
     livekit_api_key: str = "devkey"
     livekit_api_secret: str = "secret"
     livekit_agent_name: str = "sophie-realtime-voice"
-    realtime_voice_llm_model: str = "qwen3:1.7b"
+    realtime_voice_llm_model: str = "cloud-auto"
     livekit_session_ttl_seconds: int = 3600
     voice_runtime_api_url: str = "http://127.0.0.1:8020"
     sophie_ui_url: str = "http://127.0.0.1:3020"
@@ -66,8 +66,10 @@ class AGISettings(BaseEnvSettings):
     memory_jury_extractor_model: str = ""
     memory_jury_verifier_provider: str = "deepseek"
     memory_jury_verifier_model: str = ""
-    memory_jury_critic_provider: str = "local"
-    memory_jury_critic_model: str = "qwen3:8b"
+    memory_jury_critic_provider: str = "qwen"
+    # Keep the three jury identities independent without starting Ollama:
+    # extractor=qwen3-max, verifier=deepseek, critic=qwen-plus.
+    memory_jury_critic_model: str = "qwen-plus"
 
     model_config = SettingsConfigDict(
         env_prefix="AGI_",

@@ -107,6 +107,15 @@ class SophieCloudRoutingTest(unittest.TestCase):
         self.assertEqual(decision.safe_text, "身份证过期怎么办？")
         self.assertEqual(decision.profile.sensitive_fields, ())
 
+    def test_authentication_values_are_locally_redacted_then_route_to_cloud(self):
+        secret = "very-secret-token-123"
+        decision = self.router.route(f"帮我继续配置，Authorization: Bearer {secret}")
+
+        self.assertEqual(decision.route, ProcessingRoute.CLOUD_FAST)
+        self.assertNotIn(secret, decision.safe_text)
+        self.assertIn("[Token_1]", decision.safe_text)
+        self.assertIn("token", decision.profile.sensitive_fields)
+
 
 if __name__ == "__main__":
     unittest.main()

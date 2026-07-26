@@ -57,6 +57,12 @@ class BaseProviderFactoryTest(unittest.TestCase):
         self.assertIs(provider, expected)
         provider_cls.assert_called_once_with(model_name="deepseek-chat")
 
+    def test_qwen_provider_preserves_explicit_model_name(self):
+        with patch("Base.Ai.llms.qwenLlm.QwenLlm.init_openai_client"):
+            provider = create_chat_provider(provider_name="qwen", model_name="qwen-plus")
+
+        self.assertEqual(provider.model_name, "qwen-plus")
+
     def test_deepseek_adapter_delegates_to_llm(self):
         llm = _FakeLlm()
         provider = DeepSeekChatProvider(llm=llm)

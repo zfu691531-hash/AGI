@@ -13,6 +13,7 @@ from AGI.services.skill_pipeline import SkillPipeline
 from AGI.skills.core.base import SkillContext
 from AGI.skills.core.registry import SkillRegistry
 from Sophie.services.request_orchestrator import DirectResponse
+from Sophie.security.local_gate import LocalSafetyGate
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,31 @@ class AutonomousCapabilityRuntime:
         "git_status": "查看授权 Git 仓库状态", "git_log": "查看授权 Git 仓库最近提交",
         "git_branches": "列出授权 Git 仓库本地分支", "git_diff_summary": "查看授权 Git 仓库变更摘要",
     }
+    _OPERATION_CUES = {
+        "calculator": ("计算", "算一下", "等于多少", "加上", "减去", "乘以", "除以"),
+        "datetime": ("几点", "日期", "时间", "星期", "今天", "现在"),
+        "weather": ("天气", "气温", "温度", "下雨", "预报"),
+        "news_research": ("新闻", "资讯", "最新消息"),
+        "webpage_reader": ("网页", "网址", "链接", "http://", "https://"),
+        "document_qa": ("文档", "文件", "资料", "知识库", "pdf", "docx"),
+        "research_brief": ("研究简报", "调研报告", "研究报告"),
+        "notes": ("笔记", "记一笔", "记录下来"),
+        "task": ("待办", "任务", "提醒我"),
+        "text_stats": ("文本统计", "字数", "字符数", "词数", "统计这段"),
+        "json_formatter": ("json", "格式化", "校验"),
+        "unit_converter": ("换算", "转换成", "公里", "千米", "英里", "摄氏", "华氏"),
+        "meeting_actions": ("会议行动项", "行动项", "会议纪要"),
+        "list_files": ("列出文件", "查看目录", "目录里", "有哪些文件"),
+        "read_text": ("读取文件", "文件内容", "打开内容"),
+        "search_files": ("搜索文件", "查找文件", "找文件"),
+        "file_info": ("文件信息", "文件详情"),
+        "create_folder": ("创建文件夹", "新建文件夹", "创建目录", "新建目录"),
+        "write_text": ("写入文件", "新建文件"),
+        "git_status": ("git 状态", "仓库状态", "工作区"),
+        "git_log": ("提交记录", "最近提交", "git 日志"),
+        "git_branches": ("git 分支", "仓库分支"),
+        "git_diff_summary": ("变更摘要", "diff", "改动摘要"),
+    }
 
     def __init__(self, skill_registry: SkillRegistry, gateway: ToolGateway | None = None,
                  learning: CapabilityLearningService | None = None):
@@ -102,6 +128,7 @@ class AutonomousCapabilityRuntime:
         self.gateway = gateway or ToolGateway()
         self.learning = learning or CapabilityLearningService()
         self.pipeline = SkillPipeline(skill_registry, self.gateway)
+        self.safety_gate = LocalSafetyGate()
 
     def run(self, provider, user_id: str, session_uuid: str, message_uuid: str, user_text: str,
             resolved: ResolvedAgent, snapshot: RegistrySnapshot, registry_trace: dict,
@@ -122,7 +149,7 @@ class AutonomousCapabilityRuntime:
                 "复合任务要调用完成各部分所需的全部能力。"
                 "可以根据前一步结果继续调用，但不得调用列表以外能力，不得扩大路径或权限。"
                 "完成后用中文直接回答用户，不透露隐藏推理。")},
-            {"role": "user", "content": user_text},
+            {"role": "user", "content": self.safety_gate.inspect(user_text).safe_text},
         ]
         steps: list[dict] = []
         used: list[CapabilityBinding] = []
@@ -170,9 +197,9 @@ class AutonomousCapabilityRuntime:
                     executed = self._execute(binding, arguments, user_id, session_uuid, message_uuid, user_text,
                                              resolved, snapshot, registry_trace, permission_mode)
                 except Exception as exc:
-                    result_text = f"工具执行失败：{exc}"
+                    result_text = self.safety_gate.inspect(f"工具执行失败：{exc}").safe_text
                     steps.append({**self._step(binding, binding.component_type.upper(), "failed", 0),
-                                  "error_msg": str(exc)})
+                                  "error_msg": result_text})
                     messages.append({"role": "tool", "tool_call_id": call.id, "content": result_text})
                     observations.append(result_text)
                     continue
@@ -183,7 +210,11 @@ class AutonomousCapabilityRuntime:
                 steps.extend(result_steps)
                 sources.extend(result_sources)
                 used.append(binding)
-                messages.append({"role": "tool", "tool_call_id": call.id, "content": result_text[:20000]})
+                # Tool output may contain passwords, tokens, cookies or
+                # verification codes. Keep the real result local, but only send
+                # its locally-redacted form back to the planner model.
+                safe_result = self.safety_gate.inspect(result_text[:20000]).safe_text
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": safe_result})
         if not observations:
             return None
         learned = self.learning.observe(user_text, used, snapshot)
@@ -193,6 +224,29 @@ class AutonomousCapabilityRuntime:
                           "duration_ms": 0, "data": learned})
         return DirectResponse(answer="\n\n".join(observations), sources=sources, skill_runs=steps,
                               route="agent_loop", provider="sophie-agent")
+
+    def has_relevant_binding(
+        self,
+        user_text: str,
+        resolved: ResolvedAgent,
+        snapshot: RegistrySnapshot,
+    ) -> bool:
+        """Avoid a speculative planner-model call when no bound capability matches."""
+        return self.relevant_binding_count(user_text, resolved, snapshot) > 0
+
+    def relevant_binding_count(
+        self,
+        user_text: str,
+        resolved: ResolvedAgent,
+        snapshot: RegistrySnapshot,
+    ) -> int:
+        lowered = (user_text or "").casefold()
+        matched = 0
+        for binding in self._bindings(resolved, snapshot):
+            cues = self._OPERATION_CUES.get(binding.operation, ())
+            if any(cue.casefold() in lowered for cue in cues):
+                matched += 1
+        return matched
 
     def _bindings(self, resolved: ResolvedAgent, snapshot: RegistrySnapshot) -> list[CapabilityBinding]:
         selected_skills = set(resolved.skill_component_ids) if resolved.agent_version else None

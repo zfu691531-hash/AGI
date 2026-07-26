@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass, replace
 
 from AGI.agents.runtime import AgentRuntime
@@ -23,6 +24,12 @@ class ResolvedAgent:
 
 
 class AgentRequestRuntime:
+    _FIRST_LINE_RULE = re.compile(
+        r"(?:每次回答(?:的)?\s*)?(?:第一行|首行)\s*必须\s*"
+        r"(?:写|为|是|输出)\s*[：:]*\s*[“\"'「『]?"
+        r"([A-Za-z0-9][A-Za-z0-9_.:/+\- ]{0,79})"
+    )
+
     def __init__(self, agent_runtime: AgentRuntime, registry_store=None):
         self.agent_runtime = agent_runtime
         self.registry_store = registry_store
@@ -147,3 +154,22 @@ class AgentRequestRuntime:
             {"role": "system", "content": instruction},
             *messages,
         ]
+
+    @classmethod
+    def enforce_output_contract(cls, answer: str, resolved: ResolvedAgent) -> str:
+        """Enforce a literal first-line presentation rule without changing facts."""
+        if resolved.agent_version is None:
+            return answer
+        match = cls._FIRST_LINE_RULE.search(
+            resolved.agent_version.personality.instructions or "",
+        )
+        if match is None:
+            return answer
+        required = match.group(1).strip().rstrip("；;，。")
+        if not required:
+            return answer
+        body = (answer or "").lstrip()
+        first_line = body.splitlines()[0].strip() if body else ""
+        if first_line == required:
+            return answer
+        return f"{required}\n\n{body}" if body else required

@@ -159,7 +159,7 @@ class SophieWakeRuntimeBoundaryTest(unittest.TestCase):
 
 
 class LocalChatAndNewsResponderTest(unittest.TestCase):
-    def test_general_chat_uses_local_chat_provider(self):
+    def test_general_chat_uses_configured_chat_provider(self):
         class FakeProvider:
             def __init__(self):
                 self.messages = []
@@ -175,6 +175,23 @@ class LocalChatAndNewsResponderTest(unittest.TestCase):
 
         self.assertEqual(answer, "你好，我是苏菲。")
         self.assertIn("你好", provider.messages[-1]["content"])
+
+    def test_authentication_value_is_redacted_before_voice_provider(self):
+        class FakeProvider:
+            def __init__(self):
+                self.messages = []
+
+            def chat(self, messages, **kwargs):
+                self.messages = messages
+                return "请继续。"
+
+        provider = FakeProvider()
+        responder = LocalChatAndNewsResponder(chat_provider=provider, news_skill=None)
+
+        responder("密码: never-send-this")
+
+        self.assertNotIn("never-send-this", str(provider.messages))
+        self.assertIn("[密码_1]", str(provider.messages))
 
     def test_news_fetches_sources_before_local_summary(self):
         class FakeProvider:

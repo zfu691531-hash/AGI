@@ -59,6 +59,38 @@ export function visibleSources(sources: SkillSource[] = []): SkillSource[] {
   return sources.filter((source) => /^https?:\/\//i.test(source.url || '') || source.source_type === 'knowledge_document');
 }
 
+export function visibleRuntimeSources(runtime?: AnswerRuntime | null): SkillSource[] {
+  if (!runtime) return [];
+  const visible = visibleSources(runtime.sources || []);
+  const knownCitationIds = new Set(
+    visible
+      .filter((source) => source.source_type === 'knowledge_document')
+      .map((source) => String(source.metadata?.citation_id || '')),
+  );
+  const knowledge = (runtime.knowledge?.citations || []).flatMap((citation) => {
+    const citationId = String(citation.citation_id || '');
+    const title = String(citation.filename || '');
+    if (!citationId || !title || knownCitationIds.has(citationId)) return [];
+    return [{
+      title,
+      url: null,
+      source_type: 'knowledge_document',
+      metadata: {
+        citation_id: citationId,
+        knowledge_base_id: citation.knowledge_base_id,
+        document_id: citation.document_id,
+        document_revision: citation.document_revision,
+        index_version: citation.index_version,
+        chunk_id: citation.chunk_id,
+        page_number: citation.page_number,
+        section_path: citation.section_path,
+        score: citation.score,
+      },
+    } satisfies SkillSource];
+  });
+  return [...visible, ...knowledge];
+}
+
 export function formatRouteSummary(runtime?: AnswerRuntime | null): string {
   if (!runtime?.route) return '自动调度';
   const duration = runtime.duration_ms != null ? ` · ${runtime.duration_ms}ms` : '';

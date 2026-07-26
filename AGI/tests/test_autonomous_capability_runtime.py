@@ -65,6 +65,52 @@ def test_model_directs_multiple_capabilities_observes_results_and_learns_draft()
     assert [item["role"] for item in second_messages[-2:]] == ["tool", "tool"]
 
 
+def test_planner_never_receives_authentication_values_from_user_or_tool():
+    calculator = RegistryComponentDraft(
+        component_id="calculator-tool",
+        component_type="tool",
+        origin="system",
+        name="安全计算",
+        config={"implementation_ref": "calculator", "description": "安全计算"},
+    )
+    snapshot = RegistrySnapshot(
+        snapshot_id="snap",
+        components=(calculator,),
+        component_versions={"calculator-tool": "v1"},
+    )
+    provider = FakeProvider([
+        SimpleNamespace(
+            content=None,
+            tool_calls=[call("sophie_tool_calculator_0", {"expression": "1 + 1"}, "c1")],
+        ),
+        SimpleNamespace(content="已安全处理。", tool_calls=[]),
+    ])
+    runtime = AutonomousCapabilityRuntime(build_default_skill_registry(), learning=NoopLearning())
+    runtime._execute = lambda *_args, **_kwargs: (
+        "计算结果 2；token: tool-secret-value",
+        [],
+        [],
+    )
+
+    result = runtime.run(
+        provider,
+        "u1",
+        "s1",
+        "m1",
+        "计算 1 + 1，密码: user-secret-value",
+        ResolvedAgent(None, (), (), (), (), {}, snapshot),
+        snapshot,
+        {},
+    )
+
+    assert result.answer == "已安全处理。"
+    model_payload = str(provider._client.chat.completions.requests)
+    assert "user-secret-value" not in model_payload
+    assert "tool-secret-value" not in model_payload
+    assert "[密码_1]" in model_payload
+    assert "[Token_1]" in model_payload
+
+
 def test_no_model_tool_call_falls_back_to_normal_chat_path():
     calculator = RegistryComponentDraft(component_id="calculator-tool", component_type="tool", origin="system", name="安全计算",
                                         config={"implementation_ref": "calculator", "description": "安全计算"})
@@ -73,6 +119,42 @@ def test_no_model_tool_call_falls_back_to_normal_chat_path():
     runtime = AutonomousCapabilityRuntime(build_default_skill_registry(), learning=NoopLearning())
 
     assert runtime.run(provider, "u1", "s1", "m1", "你好", ResolvedAgent(None, (), (), (), (), {}, snapshot), snapshot, {}) is None
+
+
+def test_planner_gate_only_runs_when_a_bound_capability_matches():
+    text_stats = RegistryComponentDraft(
+        component_id="text_stats",
+        component_type="skill",
+        origin="system",
+        name="文本统计",
+        config={"implementation_ref": "text_stats", "description": "统计文本"},
+    )
+    calculator = RegistryComponentDraft(
+        component_id="calculator-tool",
+        component_type="tool",
+        origin="system",
+        name="安全计算",
+        config={"implementation_ref": "calculator"},
+    )
+    snapshot = RegistrySnapshot(
+        snapshot_id="snap",
+        components=(text_stats, calculator),
+        component_versions={"text_stats": "v1", "calculator-tool": "v2"},
+    )
+    runtime = AutonomousCapabilityRuntime(build_default_skill_registry())
+    resolved = ResolvedAgent(None, (), (), (), (), {}, snapshot)
+
+    assert runtime.has_relevant_binding(
+        "请依据知识库回答 M3-Embedding 支持什么检索功能",
+        resolved,
+        snapshot,
+    ) is False
+    assert runtime.has_relevant_binding("统计这段文字的字数", resolved, snapshot) is True
+    assert runtime.relevant_binding_count(
+        "统计这段文字并计算总数",
+        resolved,
+        snapshot,
+    ) == 2
 
 
 def test_successful_multi_step_trajectory_becomes_review_only_skill_draft():

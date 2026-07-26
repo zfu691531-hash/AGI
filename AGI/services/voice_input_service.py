@@ -75,20 +75,18 @@ class LocalTranscriptRefiner:
         self.provider = provider
 
     def refine(self, text: str) -> str:
+        from Sophie.security.local_gate import LocalSafetyGate
+
+        # Authentication material stays entirely local. Refinement is optional,
+        # so preserving the original transcript is safer than exposing it to a
+        # model or accidentally changing a credential.
+        if LocalSafetyGate().inspect(text).sensitive_fields:
+            return text
         provider = self.provider
         if provider is None:
-            from openai import OpenAI
-            from AGI.providers.local_llm_provider import LocalOpenAIChatProvider
+            from AGI.providers.provider_factory import create_chat_provider
 
-            client = OpenAI(
-                base_url="http://127.0.0.1:11434/v1",
-                api_key="ollama",
-                timeout=agi_settings.voice_refinement_timeout_seconds,
-            )
-            provider = LocalOpenAIChatProvider(
-                client=client,
-                model_name=agi_settings.voice_refinement_model,
-            )
+            provider = create_chat_provider("deepseek")
         answer = provider.chat(
             [
                 {

@@ -1,7 +1,7 @@
 import { AlertCircle, CheckCircle2, ExternalLink, LoaderCircle } from 'lucide-react';
 import { useState } from 'react';
 
-import { formatAgentTrace, formatRouteSummary, repairSuggestion, visibleSources } from '../chat/runtime';
+import { formatAgentTrace, formatRouteSummary, repairSuggestion, visibleRuntimeSources } from '../chat/runtime';
 import type { ChatAnswer, Message } from '../types';
 import { MessageMarkdown } from './MessageMarkdown';
 import { decideProposal } from '../memory/memoryApi';
@@ -12,7 +12,7 @@ export function ChatMessage({ message, onResolveTool }: { message: Message | Cha
   const [proposalError, setProposalError] = useState('');
   const isAssistant = message.role === 'assistant';
   const answer = message as ChatAnswer;
-  const sources = visibleSources(message.runtime?.sources || []);
+  const sources = visibleRuntimeSources(message.runtime);
   const contextCounts = message.runtime?.context?.counts;
   const contextSummary = contextCounts
     ? [

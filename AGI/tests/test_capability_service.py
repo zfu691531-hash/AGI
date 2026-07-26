@@ -6,13 +6,13 @@ from AGI.services.capability_service import build_capabilities
 
 
 class CapabilityServiceTest(unittest.TestCase):
-    def test_reports_sophie_desktop_weather_and_local_chat(self):
+    def test_reports_sophie_desktop_weather_and_cloud_first_chat(self):
         data = build_capabilities()
 
         self.assertTrue(data["desktop"]["enabled"])
         self.assertTrue(data["weather"]["enabled"])
-        self.assertEqual(data["chat"]["provider"], "ollama")
-        self.assertEqual(data["chat"]["model"], "qwen3:8b")
+        self.assertEqual(data["chat"]["provider"], "deepseek/qwen")
+        self.assertEqual(data["chat"]["model"], "cloud-auto")
 
     def test_macos_voice_is_ready_with_whisper_and_system_say(self):
         with patch.multiple(

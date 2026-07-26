@@ -159,7 +159,9 @@ class QwenLlm(BaseLlm):
         api_key, base_url, model, default_params = super()._process_config(
             api_key=api_key or settings.dashscope.api_key,
             base_url=base_url or settings.dashscope.base_url,
-            model=model or settings.dashscope.default_model,
+            # Let an explicit DashScopeConfig model survive. Supplying the
+            # process default here used to overwrite create_qwen_llm(model=...).
+            model=model,
             config=config or DashScopeConfig(),
             default_params=default_params,
             base_url_error_msg="未配置Qwen模型的Base_Url"

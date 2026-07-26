@@ -49,6 +49,9 @@ class LLMConfig:
     timeout: float = settings.llm.timeout
     """请求超时时间（秒）"""
 
+    client_max_retries: int = 2
+    """OpenAI 兼容客户端在应用降级前执行的内部重试次数"""
+
     additional_params: Dict[str, Any] = field(default_factory=dict)
     """其他额外参数"""
 

@@ -286,7 +286,7 @@ export default function App() {
       <main className="conversation-column">
         <SophieTopbar currentPath={window.location.pathname} runtimeOnline={runtimeOnline} onNavigate={navigateSophie} />
         <div hidden={route.kind !== 'chat'} style={{ display: route.kind === 'chat' ? 'contents' : 'none' }}>
-          <header className="conversation-header"><p>你只需要说想做什么，Sophie 会说明本轮怎样处理。</p><span className="local-badge">本地优先 · 需要时会使用云端或实时联网</span></header>
+          <header className="conversation-header"><p>你只需要说想做什么，Sophie 会说明本轮怎样处理。</p><span className="local-badge">云端优先 · 鉴权信息在本地脱敏</span></header>
           {notice && <div className="scoped-notice" role="status">{notice}</div>}
           {agentSuggestion && <aside className="agent-suggestion-card" aria-label="Agent 建议"><strong>Sophie 建议切换到 {agents.find((agent) => agent.agent_id === agentSuggestion.agentId)?.name || agentSuggestion.agentId}</strong><p>{agentSuggestion.reason || '该 Agent 可能更适合后续请求。'}</p><button type="button" onClick={() => { setSelectedAgentId(agentSuggestion.agentId); setActiveSessionId(undefined); setMessages([]); setAgentSuggestion(null); setNotice('已确认切换；后续消息将使用该 Agent。'); }}>使用此 Agent</button><button type="button" className="quiet-button" onClick={() => setAgentSuggestion(null)}>继续使用 Sophie</button></aside>}
           <section className="conversation-stream" ref={messagePane} aria-live="polite">

@@ -1,4 +1,5 @@
 import subprocess
+import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,6 +29,15 @@ def make_service(tmp_path: Path, clock=lambda: 100.0):
     )
     service._run_command = lambda *args, **kwargs: subprocess.CompletedProcess([], 0, "", "")
     return service
+
+
+def test_refiner_keeps_authentication_transcript_local():
+    provider = FakeRefinementProvider()
+    provider.chat = unittest.mock.Mock(side_effect=AssertionError("must stay local"))
+    text = "密码: never-send-this"
+
+    assert LocalTranscriptRefiner(provider).refine(text) == text
+    provider.chat.assert_not_called()
 
 
 def test_voice_draft_transcribes_refines_edits_and_sends(tmp_path):

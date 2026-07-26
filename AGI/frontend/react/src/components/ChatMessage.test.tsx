@@ -53,6 +53,27 @@ describe('ChatMessage', () => {
     expect(screen.queryByText(/agent-v1|写作助手/)).not.toBeInTheDocument();
   });
 
+  it('renders knowledge cards even when the model omitted bracket citations', () => {
+    render(<ChatMessage message={{
+      ...answer,
+      error: undefined,
+      runtime: {
+        ...answer.runtime!,
+        sources: [],
+        knowledge: {
+          citations: [{
+            citation_id: 'K1',
+            filename: 'BGE-M3.pdf',
+            page_number: 8,
+            chunk_id: 'chunk-1',
+          }],
+        },
+      },
+    }} />);
+
+    expect(screen.getByText('[K1] BGE-M3.pdf · 第 8 页')).toBeInTheDocument();
+  });
+
   it('shows an explicit one-time Tool confirmation', () => {
     const resolve = vi.fn();
     render(<ChatMessage onResolveTool={resolve} message={{ ...answer, error: undefined, runtime: { ...answer.runtime!, tool_confirmation: { confirmation_id: 'c1', summary: '创建文件夹“验收”', status: 'pending' } } }} />);

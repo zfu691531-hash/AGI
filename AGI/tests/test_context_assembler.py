@@ -21,7 +21,7 @@ class ContextAssemblerTest(unittest.TestCase):
         self.assertEqual(pack.items, ())
         reader.assert_not_called()
 
-    def test_memory_request_recalls_local_rows_and_forces_local_model(self):
+    def test_memory_request_recalls_rows_and_uses_redacted_cloud_path(self):
         row = SimpleNamespace(
             user_id="u1",
             memory_uuid="m1",
@@ -42,10 +42,9 @@ class ContextAssemblerTest(unittest.TestCase):
 
         self.assertTrue(pack.memory_needed)
         self.assertEqual(pack.items[0].kind, ContextKind.MEMORY)
-        self.assertTrue(pack.requires_local_model)
-        self.assertEqual(decision.route, ProcessingRoute.LOCAL_MODEL)
-        self.assertIn("用户喜欢简短中文回答", assembler.compile(pack, for_cloud=False))
-        self.assertEqual(assembler.compile(pack, for_cloud=True), "")
+        self.assertFalse(pack.requires_local_model)
+        self.assertEqual(decision.route, ProcessingRoute.CLOUD_FAST)
+        self.assertIn("用户喜欢简短中文回答", assembler.compile(pack, for_cloud=True))
 
     @patch("Sophie.context.assembler.CognitiveMemoryService")
     def test_default_reader_uses_authoritative_cognitive_memory_only(self, memory_service):
@@ -121,12 +120,12 @@ class ContextAssemblerTest(unittest.TestCase):
         self.assertNotIn("private-memory-id", compiled)
         self.assertNotIn("private-source-id", compiled)
 
-    def test_uploaded_document_is_private_and_forces_local_model(self):
+    def test_uploaded_document_uses_cloud_after_local_redaction(self):
         assembler = SophieContextAssembler(memory_reader=lambda **_: [])
         result = SkillResult(
             skill_name="document_qa",
             title="文档问答",
-            content="私人项目的结论。",
+            content="私人项目的结论。password: document-secret",
             sources=[SkillSource(title="private.md #chunk-1", source_type="document")],
         )
 
@@ -135,9 +134,11 @@ class ContextAssemblerTest(unittest.TestCase):
         )
 
         self.assertTrue(pack.knowledge_needed)
-        self.assertTrue(pack.requires_local_model)
-        self.assertIn("私人项目的结论", assembler.compile(pack, for_cloud=False))
-        self.assertEqual(assembler.compile(pack, for_cloud=True), "")
+        self.assertFalse(pack.requires_local_model)
+        cloud_context = assembler.compile(pack, for_cloud=True)
+        self.assertIn("私人项目的结论", cloud_context)
+        self.assertNotIn("document-secret", cloud_context)
+        self.assertIn("[密码_1]", cloud_context)
 
     def test_memory_preference_request_does_not_enable_knowledge_retrieval(self):
         assembler = SophieContextAssembler(memory_reader=lambda **_: [])

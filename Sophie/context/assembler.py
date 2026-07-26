@@ -165,7 +165,9 @@ class SophieContextAssembler:
             content=content,
             source=f"memory:{memory_uuid}",
             sensitivity=Sensitivity.PRIVATE,
-            cloud_allowed=False,
+            # Private does not automatically mean secret. The final cloud
+            # boundary redacts credentials/identifiers locally before sending.
+            cloud_allowed=True,
             score=score,
             metadata={
                 "memory_type": getattr(row, "memory_type", "memory"),
@@ -191,7 +193,11 @@ class SophieContextAssembler:
                 content=result.content,
                 source=source,
                 sensitivity=Sensitivity.PRIVATE if is_document or not is_public else Sensitivity.PUBLIC,
-                cloud_allowed=is_public and not is_document,
+                # Tool and document context can use the faster cloud path after
+                # the local safety gate removes credentials and authentication
+                # values. Explicitly confidential components can still provide
+                # a ContextItem with cloud_allowed=False.
+                cloud_allowed=True,
                 score=1.0,
                 metadata={"skill_name": result.skill_name, "source_types": sorted(source_types)},
             ))

@@ -85,14 +85,29 @@ class AGIChatService:
             return self._blocked_agent_capability(session.session_uuid, user_id, resolved_agent.trace, registry_trace, self._input_trace(req))
         if resolved_agent.agent_version and decision.kind.value == "weather" and not tool_gateway.supports_weather(resolved_agent, snapshot):
             return self._blocked_agent_capability(session.session_uuid, user_id, resolved_agent.trace, registry_trace, self._input_trace(req))
+        planner_first = self.autonomous_capability_runtime.relevant_binding_count(
+            decision.safe_text, resolved_agent, snapshot,
+        ) > 1
         planned = self._plan_autonomous_capabilities(
-            user_id, session.session_uuid, uuid.uuid4().hex, req.message, resolved_agent,
-            snapshot, registry_trace, decision,
-        )
+            user_id, session.session_uuid, uuid.uuid4().hex, decision.safe_text,
+            resolved_agent, snapshot, registry_trace, decision,
+        ) if planner_first else None
         if planned is None:
-            planned = tool_gateway.plan_tool(user_id, session.session_uuid, uuid.uuid4().hex, req.message, resolved_agent, snapshot)
+            planned = tool_gateway.plan_tool(
+                user_id, session.session_uuid, uuid.uuid4().hex, req.message,
+                resolved_agent, snapshot,
+            )
         if planned is None:
-            planned = tool_gateway.plan_mcp(user_id, session.session_uuid, uuid.uuid4().hex, req.message, resolved_agent, snapshot, registry_trace, self._desktop_permission_mode(user_id))
+            planned = tool_gateway.plan_mcp(
+                user_id, session.session_uuid, uuid.uuid4().hex, req.message,
+                resolved_agent, snapshot, registry_trace,
+                self._desktop_permission_mode(user_id),
+            )
+        if planned is None and not planner_first:
+            planned = self._plan_autonomous_capabilities(
+                user_id, session.session_uuid, uuid.uuid4().hex, decision.safe_text,
+                resolved_agent, snapshot, registry_trace, decision,
+            )
         if isinstance(planned, DirectResponse):
             return self._complete_direct_chat(user_id, session.session_uuid, user_message, planned, req, started, registry_trace, resolved_agent.trace)
         if isinstance(planned, PendingToolConfirmation):
@@ -141,14 +156,7 @@ class AGIChatService:
         knowledge_sources = self._knowledge_sources(knowledge)
         sources.extend(knowledge_sources)
         decision = self._decision_for_context(decision, context_pack)
-        decision = self._decision_for_private_knowledge(decision, knowledge)
-        if req.input_type == "realtime_voice" and decision.route is not ProcessingRoute.CLOUD_SEARCH:
-            # The live-call path must not wait for a known-unavailable cloud
-            # provider before falling back to the dedicated local voice model.
-            chat_provider = create_chat_provider("local", agi_settings.realtime_voice_llm_model)
-            fallback_provider = None
-        else:
-            chat_provider, fallback_provider = self._providers_for_decision(decision)
+        chat_provider, fallback_provider = self._providers_for_decision(decision)
         context_text = self.context_assembler.compile(
             context_pack,
             for_cloud=decision.route is not ProcessingRoute.LOCAL_MODEL,
@@ -202,6 +210,9 @@ class AGIChatService:
                         raise
                     chat_provider = fallback_provider
                     answer = chat_provider.chat(messages, enable_thinking=False, enable_search=False)
+            answer = self.agent_request_runtime.enforce_output_contract(
+                answer, resolved_agent,
+            )
             duration_ms = int((time.time() - started) * 1000)
             sources = self._validated_cited_sources(answer, sources)
             if decision.route is ProcessingRoute.CLOUD_SEARCH:
@@ -372,14 +383,29 @@ class AGIChatService:
         self.memory_service.save_message_to_short_memory(user_message)
 
         assistant_uuid = uuid.uuid4().hex
+        planner_first = self.autonomous_capability_runtime.relevant_binding_count(
+            decision.safe_text, resolved_agent, snapshot,
+        ) > 1
         planned = self._plan_autonomous_capabilities(
-            user_id, session.session_uuid, assistant_uuid, req.message, resolved_agent,
-            snapshot, registry_trace, decision,
-        )
+            user_id, session.session_uuid, assistant_uuid, decision.safe_text,
+            resolved_agent, snapshot, registry_trace, decision,
+        ) if planner_first else None
         if planned is None:
-            planned = tool_gateway.plan_tool(user_id, session.session_uuid, assistant_uuid, req.message, resolved_agent, snapshot)
+            planned = tool_gateway.plan_tool(
+                user_id, session.session_uuid, assistant_uuid, req.message,
+                resolved_agent, snapshot,
+            )
         if planned is None:
-            planned = tool_gateway.plan_mcp(user_id, session.session_uuid, assistant_uuid, req.message, resolved_agent, snapshot, registry_trace, self._desktop_permission_mode(user_id))
+            planned = tool_gateway.plan_mcp(
+                user_id, session.session_uuid, assistant_uuid, req.message,
+                resolved_agent, snapshot, registry_trace,
+                self._desktop_permission_mode(user_id),
+            )
+        if planned is None and not planner_first:
+            planned = self._plan_autonomous_capabilities(
+                user_id, session.session_uuid, assistant_uuid, decision.safe_text,
+                resolved_agent, snapshot, registry_trace, decision,
+            )
         if isinstance(planned, PendingToolConfirmation):
             runtime = {
                 "route": "mcp_tool", "provider": "sophie-mcp", "model": None,
@@ -451,12 +477,7 @@ class AGIChatService:
         knowledge_sources = self._knowledge_sources(knowledge)
         sources.extend(knowledge_sources)
         decision = self._decision_for_context(decision, context_pack)
-        decision = self._decision_for_private_knowledge(decision, knowledge)
-        if req.input_type == "realtime_voice" and decision.route is not ProcessingRoute.CLOUD_SEARCH:
-            chat_provider = create_chat_provider("local", agi_settings.realtime_voice_llm_model)
-            fallback_provider = None
-        else:
-            chat_provider, fallback_provider = self._providers_for_decision(decision)
+        chat_provider, fallback_provider = self._providers_for_decision(decision)
         context_text = self.context_assembler.compile(
             context_pack,
             for_cloud=decision.route is not ProcessingRoute.LOCAL_MODEL,
@@ -528,7 +549,7 @@ class AGIChatService:
                     raise
                 chat_provider = fallback_provider
                 yield self._event("route", {
-                    "route": ProcessingRoute.LOCAL_FALLBACK.value,
+                    "route": self._effective_route(decision, chat_provider),
                     "provider": self._provider_name(chat_provider),
                     "model": chat_provider.model_name,
                 })
@@ -552,6 +573,9 @@ class AGIChatService:
                 yield self._event(chunk_type, {"content": content})
 
             answer = "".join(answer_parts)
+            answer = self.agent_request_runtime.enforce_output_contract(
+                answer, resolved_agent,
+            )
             request_control_service.raise_if_cancelled(req.client_request_id)
             duration_ms = int((time.time() - started) * 1000)
             sources = self._validated_cited_sources(answer, sources)
@@ -1122,17 +1146,14 @@ class AGIChatService:
     ):
         if decision.kind.value in {"weather", "desktop_action", "system_status"}:
             return None
-        capability_cues = (
-            "计算", "换算", "统计", "json", "文件", "目录", "git", "仓库", "分支", "提交",
-            "网页", "网址", "新闻", "检索", "文档", "会议", "行动项", "笔记", "待办",
-            "读取", "查找", "搜索", "创建", "写入", "保存", "整理", "研究", "总结",
-        )
-        if not any(cue in text.lower() for cue in capability_cues):
+        if not self.autonomous_capability_runtime.has_relevant_binding(
+            text, resolved, snapshot,
+        ):
             return None
         try:
-            # Capability planning can observe local file/tool results on later
-            # iterations, so keep the whole bounded loop on the local model.
-            provider = create_chat_provider("local", "qwen3:8b")
+            # Planning is cloud-first too. Tool observations are locally
+            # redacted before the runtime returns them to this provider.
+            provider, _fallback = self._providers_for_decision(decision)
             return self.autonomous_capability_runtime.run(
                 provider, user_id, session_uuid, message_uuid, text, resolved, snapshot,
                 registry_trace, self._desktop_permission_mode(user_id),
@@ -1148,8 +1169,8 @@ class AGIChatService:
         if decision.route is ProcessingRoute.CLOUD_SEARCH:
             return create_chat_provider("qwen"), None
         if decision.route is ProcessingRoute.CLOUD_REASONING:
-            return create_chat_provider("qwen"), create_chat_provider("local", "qwen3:8b")
-        return create_chat_provider("deepseek"), create_chat_provider("local", "qwen3:8b")
+            return create_chat_provider("qwen"), create_chat_provider("deepseek")
+        return create_chat_provider("deepseek"), create_chat_provider("qwen")
 
     @staticmethod
     def _provider_options(decision: RouteDecision, req: ChatRequest) -> dict:
@@ -1187,22 +1208,6 @@ class AGIChatService:
     @staticmethod
     def _decision_for_context(decision: RouteDecision, context_pack: ContextPack) -> RouteDecision:
         if not context_pack.requires_local_model:
-            return decision
-        return replace(
-            decision,
-            route=ProcessingRoute.LOCAL_MODEL,
-            requires_online=False,
-            profile=replace(
-                decision.profile,
-                requires_realtime=False,
-                requires_reasoning=False,
-            ),
-        )
-
-    @staticmethod
-    def _decision_for_private_knowledge(decision: RouteDecision, knowledge) -> RouteDecision:
-        """Keep an Agent's user-owned knowledge-base excerpts on the local model."""
-        if knowledge is None or not getattr(knowledge, "citations", ()):
             return decision
         return replace(
             decision,

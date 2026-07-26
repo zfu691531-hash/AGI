@@ -364,15 +364,27 @@ class BaseLlm(ABC):
             base_url: API 基础 URL
         """
         timeout = self.default_params.get('timeout', settings.llm.timeout if hasattr(settings, 'llm') else 30.0)
+        client_max_retries = int(self.default_params.pop("client_max_retries", 2))
 
-        self.model_client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout)
-        self.async_model_client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout)
+        self.model_client = OpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            timeout=timeout,
+            max_retries=client_max_retries,
+        )
+        self.async_model_client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            timeout=timeout,
+            max_retries=client_max_retries,
+        )
 
         logger.info(
             f"模型初始化成功，"
             f"模型: {self.model_name}, "
             f"Base URL: {base_url}, "
-            f"超时: {timeout}s"
+            f"超时: {timeout}s, "
+            f"客户端重试: {client_max_retries}"
         )
 
     @staticmethod
