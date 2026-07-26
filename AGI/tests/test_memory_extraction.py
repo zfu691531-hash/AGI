@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from AGI.services.memory_extraction_service import MemoryCandidate, MemoryExtractionService
 from AGI.services.memory_service import AGIMemoryService
+from AGI.registry.schemas import RegistryComponentDraft, RegistrySnapshot
 
 
 class MemoryServiceInitializationTest(unittest.TestCase):
@@ -127,6 +128,21 @@ class MemoryJuryTest(unittest.TestCase):
         self.assertEqual(candidate.jury_trace()["heterogeneous_model_count"], 3)
         self.assertFalse(candidate.jury_trace()["jury_degraded"])
         self.assertIn("source", candidate.confidence_components)
+
+    def test_jury_pins_locked_registry_prompt_versions_into_trace(self):
+        snapshot = RegistrySnapshot(snapshot_id="prompt-snapshot", components=(
+            RegistryComponentDraft(component_id="memory-extractor-policy", component_type="prompt", origin="system", name="extract", config={"locked": True, "content": "extract registry contract"}),
+            RegistryComponentDraft(component_id="memory-verifier-policy", component_type="prompt", origin="system", name="verify", config={"locked": True, "content": "verify registry contract"}),
+            RegistryComponentDraft(component_id="memory-critic-policy", component_type="prompt", origin="system", name="critic", config={"locked": True, "content": "critic registry contract"}),
+        ), component_versions={
+            "memory-extractor-policy": "extract-v7", "memory-verifier-policy": "verify-v3", "memory-critic-policy": "critic-v2",
+        })
+        service = self._service()
+        service.stage_prompt_snapshot = snapshot
+        candidate = service.extract("以后请用中文回答", "好的")
+        self.assertEqual(candidate.jury_trace()["prompt_versions"], {
+            "memory-extractor-policy": "extract-v7", "memory-verifier-policy": "verify-v3", "memory-critic-policy": "critic-v2",
+        })
 
     def test_no_majority_is_pending_and_not_written(self):
         candidate = self._service("PROVISIONAL", "REJECT").extract("以后请用中文回答", "好的")
