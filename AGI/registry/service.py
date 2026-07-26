@@ -257,9 +257,17 @@ class RegistryService:
         """
         if not publish:
             return
-        from AGI.registry.runtime import build_builtin_capability_drafts
+        from AGI.registry.runtime import build_builtin_capability_drafts, build_code_default_snapshot
 
-        for builtin in build_builtin_capability_drafts():
+        # Locked stage prompts share the same explicit startup migration as
+        # executable built-ins.  Without this, an older persisted snapshot
+        # would silently keep using the code fallback and the Registry could
+        # not expose the actual released prompt version.
+        locked_stage_prompts = tuple(
+            item for item in build_code_default_snapshot().components
+            if item.component_type == "prompt" and item.origin == "system" and item.config.get("locked")
+        )
+        for builtin in (*locked_stage_prompts, *build_builtin_capability_drafts()):
             existing = self.get_draft(builtin.component_id)
             if existing is None or (existing.origin == "system" and existing.config != builtin.config):
                 self.store.save_draft(builtin)
