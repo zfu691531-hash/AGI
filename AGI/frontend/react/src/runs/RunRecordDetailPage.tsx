@@ -288,6 +288,16 @@ export function RunRecordDetailPage({
         </section>
       )}
 
+      {(runtime.context?.items?.length || runtime.memory?.granted_categories?.length || runtime.tool_confirmation || runtime.steps?.length) && (
+        <section className="detail-section">
+          <div className="detail-heading"><div><p className="eyebrow">Trace V2</p><h2>上下文、授权与能力</h2></div></div>
+          {runtime.context?.items?.length ? <><h3>上下文来源</h3><ul className="source-list">{runtime.context.items.map(item => <li key={item.item_id}>{item.kind} · {item.title} · {item.source} · {item.sensitivity === 'private' ? '私有' : '公开'}</li>)}</ul></> : <p className="muted-copy">本次没有持久化上下文条目。</p>}
+          {runtime.memory?.granted_categories?.length ? <><h3>运行态授权</h3><p>通用记忆授权：{runtime.memory.granted_categories.join('、')}</p></> : null}
+          {runtime.tool_confirmation ? <><h3>能力确认</h3><p>{runtime.tool_confirmation.status === 'pending' ? '待确认' : runtime.tool_confirmation.status === 'approved' ? '已允许' : '已拒绝'}：{runtime.tool_confirmation.summary}</p></> : null}
+          {runtime.steps?.length ? <><h3>能力执行</h3><p>{runtime.steps.map(step => `${step.title || step.skill_name}（${step.status || '完成'}）`).join('、')}</p></> : null}
+        </section>
+      )}
+
       <details className="advanced-details">
         <summary>追溯与高级信息</summary>
         <dl>

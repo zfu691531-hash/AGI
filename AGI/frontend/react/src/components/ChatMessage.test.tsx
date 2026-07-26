@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ChatAnswer } from '../types';
 import { ChatMessage } from './ChatMessage';
 
+vi.mock('../memory/memoryApi', () => ({ decideProposal: vi.fn() }));
+import { decideProposal } from '../memory/memoryApi';
+
 const answer: ChatAnswer = {
   message_uuid: 'm1', session_uuid: 's1', role: 'assistant', content: '这是回答', status: 'failed', error: '实时来源不可用',
   runtime: {
@@ -56,5 +59,13 @@ describe('ChatMessage', () => {
     expect(screen.getByText('创建文件夹“验收”')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '允许这一次' }));
     expect(resolve).toHaveBeenCalledWith('c1', true);
+  });
+
+  it('lets the user edit a memory proposal before accepting it', async () => {
+    render(<ChatMessage message={{ ...answer, runtime: { ...answer.runtime!, memory_proposal: { proposal_id: 'p1', proposed_content: '原始偏好', proposed_title: '偏好', proposed_type: 'preference', proposed_level: 1, confidence: 0.9, status: 'pending' } } }} />);
+    fireEvent.change(screen.getByRole('textbox', { name: '编辑建议记忆' }), { target: { value: '编辑后的偏好' } });
+    fireEvent.click(screen.getByRole('button', { name: '确认记住' }));
+    await Promise.resolve();
+    expect(decideProposal).toHaveBeenCalledWith('p1', true, '编辑后的偏好');
   });
 });

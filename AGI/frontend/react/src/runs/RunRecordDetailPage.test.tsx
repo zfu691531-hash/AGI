@@ -102,6 +102,20 @@ describe('RunRecordDetailPage trace', () => {
     expect(screen.getByText(/"writing-prompt": "prompt-random-uuid"/)).toBeInTheDocument();
   });
 
+  it('shows Trace V2 provenance, runtime authorization and capability state', async () => {
+    vi.mocked(getRunRecord).mockResolvedValue(record({
+      context: { version: '2', memory_needed: true, knowledge_needed: true, requires_local_model: false, counts: { memory: 1 }, items: [{ item_id: 'k1', kind: 'knowledge', title: '项目手册', source: 'kb-1', sensitivity: 'private', cloud_allowed: false, score: 0.9 }] },
+      memory: { mode: 'quick', recalled: [], granted_categories: ['profile'], graph_hops: 0 },
+      tool_confirmation: { confirmation_id: 'c1', summary: '创建验收目录', status: 'approved' },
+      steps: [{ skill_name: 'create_folder', title: '创建目录', status: 'success' }],
+    }));
+    render(<RunRecordDetailPage messageId="m1" onNavigate={vi.fn()} />);
+    expect(await screen.findByRole('heading', { name: '上下文、授权与能力' })).toBeInTheDocument();
+    expect(screen.getByText(/项目手册/)).toBeInTheDocument();
+    expect(screen.getByText('通用记忆授权：profile')).toBeInTheDocument();
+    expect(screen.getByText(/已允许：创建验收目录/)).toBeInTheDocument();
+  });
+
   it('shows privacy-safe voice input diagnostics', async () => {
     vi.mocked(getRunRecord).mockResolvedValue(record({ input: {
       type: 'voice_transcript',
