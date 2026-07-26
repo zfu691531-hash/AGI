@@ -53,6 +53,7 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
+  const [agentSuggestion, setAgentSuggestion] = useState<{ agentId: string; reason: string } | null>(null);
   const [memoryMode, setMemoryMode] = useState<'auto' | 'quick' | 'deep'>('auto');
   const [chatControlsExpanded, setChatControlsExpanded] = useState(false);
   const [voiceDraft, setVoiceDraft] = useState<VoiceInputDraft | null>(null);
@@ -130,7 +131,8 @@ export default function App() {
   const updateAnswer = (temporaryId: string, event: string, payload: Record<string, any>) => {
     if (event === 'agent_suggestion') {
       const name = agents.find((agent) => agent.agent_id === payload.agent_id)?.name || payload.agent_id;
-      setNotice(`Sophie 建议使用 ${name}：${payload.reason || '请在对话设置中确认切换。'}`);
+      setAgentSuggestion({ agentId: String(payload.agent_id || ''), reason: String(payload.reason || '') });
+      setNotice(`Sophie 建议使用 ${name}；本轮仍由当前 Agent 回答。`);
       return;
     }
     setMessages((current) => current.map((message) => message.message_uuid === temporaryId
@@ -286,6 +288,7 @@ export default function App() {
         <div hidden={route.kind !== 'chat'} style={{ display: route.kind === 'chat' ? 'contents' : 'none' }}>
           <header className="conversation-header"><p>你只需要说想做什么，Sophie 会说明本轮怎样处理。</p><span className="local-badge">本地优先 · 需要时会使用云端或实时联网</span></header>
           {notice && <div className="scoped-notice" role="status">{notice}</div>}
+          {agentSuggestion && <aside className="agent-suggestion-card" aria-label="Agent 建议"><strong>Sophie 建议切换到 {agents.find((agent) => agent.agent_id === agentSuggestion.agentId)?.name || agentSuggestion.agentId}</strong><p>{agentSuggestion.reason || '该 Agent 可能更适合后续请求。'}</p><button type="button" onClick={() => { setSelectedAgentId(agentSuggestion.agentId); setActiveSessionId(undefined); setMessages([]); setAgentSuggestion(null); setNotice('已确认切换；后续消息将使用该 Agent。'); }}>使用此 Agent</button><button type="button" className="quiet-button" onClick={() => setAgentSuggestion(null)}>继续使用 Sophie</button></aside>}
           <section className="conversation-stream" ref={messagePane} aria-live="polite">
             {messages.length === 0 ? <div className="conversation-empty"><span><Sparkles size={25} /></span><h2>今天想让我帮你做什么？</h2><p>可以聊天、查询实时信息，或执行已支持的本机任务。</p></div>
               : messages.map((message, index) => <ChatMessage key={message.message_uuid || `${message.role}-${index}`} message={message} onResolveTool={async (confirmationId, allow) => { try { const result = await resolveToolConfirmation(confirmationId, allow); setMessages(current => current.map(item => item.message_uuid === result.message_uuid ? { ...item, content: result.answer, status: result.status, runtime: result.runtime } : item)); } catch (error) { setNotice(error instanceof Error ? error.message : '确认操作失败'); } }} />)}

@@ -69,6 +69,18 @@ button { cursor: pointer; }
   color: var(--muted);
   font-size: 12px;
 }
+.agent-suggestion-card {
+  width: min(var(--chat-workspace), calc(100% - 64px));
+  margin: 12px auto 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+.agent-suggestion-card p { margin: 6px 0 10px; color: var(--muted); }
+.agent-suggestion-card button + button { margin-left: 8px; }
 
 .conversation-stream { grid-row: 4; min-height: 0; overflow-y: auto; padding: 34px 32px 24px; }
 .conversation-empty {

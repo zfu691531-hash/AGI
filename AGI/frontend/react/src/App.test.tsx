@@ -101,6 +101,21 @@ describe('focused Sophie app', () => {
     await waitFor(() => expect(screen.getByRole('combobox', { name: '选择 Agent' })).toHaveValue('writing-agent'));
   });
 
+  it('shows an Agent suggestion without silently changing the current Agent', async () => {
+    api.streamChat.mockImplementationOnce(async (_body, onEvent) => {
+      onEvent('agent_suggestion', { agent_id: 'writing-agent', reason: '适合润色' });
+      onEvent('message_end', { answer: '仍由 Sophie 回答' });
+      return { terminalEvent: 'message_end' };
+    });
+    render(<App />);
+    fireEvent.change(await screen.findByPlaceholderText('给 Sophie 发送消息'), { target: { value: '润色这段文字' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByRole('complementary', { name: 'Agent 建议' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '选择 Agent' })).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: '使用此 Agent' }));
+    expect(screen.getByRole('combobox', { name: '选择 Agent' })).toHaveValue('writing-agent');
+  });
+
   it('disables unavailable voice entry points with an explicit reason', async () => {
     api.getCapabilities.mockResolvedValueOnce({
       voice: { enabled: false, input_enabled: false, reason: '缺少离线转写模型' },
