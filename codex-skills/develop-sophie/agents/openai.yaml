@@ -1,0 +1,4 @@
+interface:
+  display_name: "Sophie 项目开发"
+  short_description: "在不破坏现有功能的前提下安全开发和验证 Sophie 各模块"
+  default_prompt: "Use $develop-sophie to implement one Sophie module change while preserving existing frontend and backend behavior."
