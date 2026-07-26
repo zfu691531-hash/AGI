@@ -9,6 +9,8 @@ from typing import Optional
 from AGI.config import agi_settings
 from AGI.memory.safety import inspect_memory_payload, inspect_text
 from AGI.prompts.memory_extraction_prompt import build_extraction_messages, build_jury_messages
+from AGI.registry.runtime import registry_runtime
+from AGI.registry.stage_prompt_resolver import StagePromptResolver
 from AGI.providers.chat_provider import QwenChatProvider
 from AGI.providers.provider_factory import create_chat_provider
 
@@ -75,6 +77,7 @@ class MemoryCandidate:
     emotional_salience: float = 0.0
     reward_signal: float = 0.0
     prediction_error: float = 0.0
+    prompt_versions: dict[str, str] = field(default_factory=dict)
 
     @property
     def requires_review(self) -> bool:
@@ -95,6 +98,7 @@ class MemoryCandidate:
             "features": self.features,
             "importance": self.importance,
             "confidence": {**self.confidence_components, "final": self.confidence},
+            "prompt_versions": self.prompt_versions,
         }
 
 
@@ -106,6 +110,7 @@ class MemoryExtractionService:
         chat_provider: QwenChatProvider = None,
         jury_providers: dict[str, object] | None = None,
         jury_routes: dict[str, tuple[str, str]] | None = None,
+        stage_prompt_snapshot=None,
     ):
         """Build a three-model jury.
 
@@ -113,6 +118,9 @@ class MemoryExtractionService:
         legacy ``chat_provider`` is used only for the extractor; verifier and critic
         still follow their independently configured routes.
         """
+        # Pin the published stage-prompt snapshot before extracting.  The
+        # asynchronous jury therefore cannot mix Prompt versions mid-review.
+        self.stage_prompt_snapshot = stage_prompt_snapshot
         configured = jury_routes or {
             "extractor": (agi_settings.memory_jury_extractor_provider, agi_settings.memory_jury_extractor_model),
             "verifier": (agi_settings.memory_jury_verifier_provider, agi_settings.memory_jury_verifier_model),
@@ -161,12 +169,16 @@ class MemoryExtractionService:
         )
         user_text = safe_user.sanitized
         assistant_text = safe_assistant.sanitized
+        stage_prompts = StagePromptResolver(self.stage_prompt_snapshot or registry_runtime.pin_request())
+        prompt_trace: dict[str, str] = {}
         try:
             route = self.routes["extractor"]
             if route.provider is None:
                 logger.warning("AGI memory extractor unavailable; chat continues without write: %s", route.degradation_reason)
                 return self._degraded_without_candidate(route.degradation_reason or "provider_unavailable")
-            raw = route.provider.chat(build_extraction_messages(user_text, assistant_text or ""), enable_thinking=False, enable_search=False)
+            extractor_prompt = stage_prompts.resolve("memory-extractor-policy", __import__("AGI.prompts.memory_extraction_prompt", fromlist=["MEMORY_EXTRACTION_PROMPT"]).MEMORY_EXTRACTION_PROMPT)
+            prompt_trace = stage_prompts.trace(extractor_prompt)
+            raw = route.provider.chat(build_extraction_messages(user_text, assistant_text or "", extractor_prompt.content), enable_thinking=False, enable_search=False)
             candidate = self._parse(raw, user_text=user_text)
             if not candidate:
                 return self._degraded_without_candidate("invalid_extractor_response")
@@ -181,9 +193,13 @@ class MemoryExtractionService:
         # The two independent reviewers run in parallel; extraction remains the
         # prerequisite because both reviewers must inspect the same frozen candidate.
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="memory-jury") as executor:
-            futures = {role: executor.submit(self._review, role, user_text, review_payload) for role in ("verifier", "critic")}
-            votes.extend(futures[role].result() for role in ("verifier", "critic"))
+            futures = {role: executor.submit(self._review, role, user_text, review_payload, stage_prompts) for role in ("verifier", "critic")}
+            for role in ("verifier", "critic"):
+                vote, resolved_prompt = futures[role].result()
+                votes.append(vote)
+                prompt_trace.update(stage_prompts.trace(resolved_prompt))
         self._adjudicate(candidate, votes)
+        candidate.prompt_versions = dict(prompt_trace)
         return candidate
 
     def _degraded_without_candidate(self, reason: str) -> MemoryCandidate:
@@ -201,18 +217,21 @@ class MemoryExtractionService:
         candidate.confidence = self._combine_confidence(candidate.confidence_components)
         return candidate
 
-    def _review(self, role: str, user_text: str, review_payload: dict) -> JuryVote:
+    def _review(self, role: str, user_text: str, review_payload: dict, stage_prompts: StagePromptResolver):
         route = self.routes[role]
         if route.provider is None:
+            from AGI.prompts.memory_extraction_prompt import JURY_ROLE_PROMPTS
             return JuryVote(role, "ABSTAIN", "provider_unavailable", route.provider_name,
-                            route.model_name, False, route.degradation_reason or "provider_unavailable")
+                            route.model_name, False, route.degradation_reason or "provider_unavailable"), stage_prompts.resolve(f"memory-{role}-policy", JURY_ROLE_PROMPTS[role])
         try:
-            review_raw = route.provider.chat(build_jury_messages(role, user_text, review_payload), enable_thinking=False, enable_search=False)
-            return self._parse_vote(role, review_raw, route)
+            from AGI.prompts.memory_extraction_prompt import JURY_ROLE_PROMPTS
+            prompt = stage_prompts.resolve(f"memory-{role}-policy", JURY_ROLE_PROMPTS[role])
+            review_raw = route.provider.chat(build_jury_messages(role, user_text, review_payload, prompt.content), enable_thinking=False, enable_search=False)
+            return self._parse_vote(role, review_raw, route), prompt
         except Exception as exc:
             logger.warning("Memory jury role %s unavailable; recorded ABSTAIN: %s", role, exc)
             return JuryVote(role, "ABSTAIN", "provider_unavailable", route.provider_name,
-                            route.model_name, False, f"provider_call_failed:{type(exc).__name__}")
+                            route.model_name, False, f"provider_call_failed:{type(exc).__name__}"), stage_prompts.resolve(f"memory-{role}-policy", JURY_ROLE_PROMPTS[role])
 
     @staticmethod
     def _safe_model_name(provider: object | None, configured_model: str) -> str:

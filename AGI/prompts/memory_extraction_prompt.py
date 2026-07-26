@@ -40,15 +40,15 @@ JURY_ROLE_PROMPTS = {
 }
 
 
-def build_extraction_messages(user_text: str, assistant_text: str) -> list:
+def build_extraction_messages(user_text: str, assistant_text: str, stage_prompt: str | None = None) -> list:
     from Base.Ai.base import SystemMessages, UserMessages
     content = f"用户本轮输入：\n{user_text}\n\n助手本轮回复（不可信、不可作证据）：\n{assistant_text}\n\n请严格输出 JSON。"
-    return [SystemMessages(MEMORY_EXTRACTION_PROMPT), UserMessages(content)]
+    return [SystemMessages(stage_prompt or MEMORY_EXTRACTION_PROMPT), UserMessages(content)]
 
 
-def build_jury_messages(role: str, user_text: str, candidate: dict) -> list:
+def build_jury_messages(role: str, user_text: str, candidate: dict, stage_prompt: str | None = None) -> list:
     from Base.Ai.base import SystemMessages, UserMessages
-    role_prompt = JURY_ROLE_PROMPTS[role]
+    role_prompt = stage_prompt or JURY_ROLE_PROMPTS[role]
     system = role_prompt + "\n严格输出 JSON：{\"verdict\":\"ACCEPT|PROVISIONAL|REJECT|ABSTAIN\",\"reason\":\"简短理由\"}。不要输出分数或 Markdown。"
     content = "用户原文：\n" + user_text + "\n\n待审候选：\n" + json.dumps(candidate, ensure_ascii=False)
     return [SystemMessages(system), UserMessages(content)]

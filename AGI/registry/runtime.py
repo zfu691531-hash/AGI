@@ -87,8 +87,16 @@ def build_builtin_capability_drafts():
 
 def build_code_default_snapshot() -> RegistrySnapshot:
     from AGI.registry.schemas import RegistryComponentDraft
+    from AGI.prompts.memory_extraction_prompt import MEMORY_EXTRACTION_PROMPT, JURY_ROLE_PROMPTS
+    # These are code-owned stage contracts.  Registry publication makes their
+    # versions observable/testable, not user-overridable.  The respective
+    # runtimes retain a code fallback for older database snapshots.
     components = (
-        RegistryComponentDraft(component_id="default-chat", component_type="prompt", origin="system", name="Sophie 默认对话", config={"content": "你是 Sophie，本地优先的个人助手。", "scope": {"route": "chat"}, "locked": True}),
+        RegistryComponentDraft(component_id="default-chat", component_type="prompt", origin="system", name="Sophie 默认对话", config={"content": "你是 Sophie，本地优先的个人助手。", "segment": "system_stage", "scope": {"route": "chat"}, "locked": True}),
+        RegistryComponentDraft(component_id="knowledge-citation-policy", component_type="prompt", origin="system", name="知识引用规范", config={"content": "如果上下文提供知识库引用 K1、K2 等标识，只能依据给出的内容回答；每个使用的结论紧随对应 [K编号]，不得编造或引用未提供的编号。", "segment": "system_stage", "scope": {"route": "chat"}, "locked": True, "stage": "knowledge_citation"}),
+        RegistryComponentDraft(component_id="memory-extractor-policy", component_type="prompt", origin="system", name="记忆候选抽取规范", config={"content": MEMORY_EXTRACTION_PROMPT, "segment": "system_stage", "scope": {"task": "memory_extractor"}, "locked": True, "stage": "memory_extractor"}),
+        RegistryComponentDraft(component_id="memory-verifier-policy", component_type="prompt", origin="system", name="记忆忠实性验证规范", config={"content": JURY_ROLE_PROMPTS["verifier"], "segment": "system_stage", "scope": {"task": "memory_verifier"}, "locked": True, "stage": "memory_verifier"}),
+        RegistryComponentDraft(component_id="memory-critic-policy", component_type="prompt", origin="system", name="记忆反方审查规范", config={"content": JURY_ROLE_PROMPTS["critic"], "segment": "system_stage", "scope": {"task": "memory_critic"}, "locked": True, "stage": "memory_critic"}),
         RegistryComponentDraft(component_id="model", component_type="model", origin="system", name="本地 Qwen", config={"asset_ref": "qwen3:8b"}),
         RegistryComponentDraft(component_id="provider", component_type="provider", origin="system", name="本地 Ollama", config={"asset_ref": "ollama"}),
         RegistryComponentDraft(component_id="router", component_type="router", origin="system", name="默认路由", config={"asset_ref": "sophie-router"}),
