@@ -166,54 +166,29 @@ def send_email(
         return False
 
 if __name__ == '__main__':
-    # --- 邮件配置示例 ---
-    SMTP_SERVER = 'smtp.qq.com'  # 例如：QQ邮箱SMTP服务器
-    SMTP_PORT = 465             # QQ邮箱SSL端口
-    SENDER_EMAIL = os.getenv("SENDER_EMAIL", "")
-    SENDER_PASSWORD = os.getenv("EMAIL_PASSWORD", "")
+    smtp_server = os.getenv("EMAIL_SMTP_SERVER", "smtp.qq.com")
+    smtp_port = int(os.getenv("EMAIL_SMTP_PORT", "465"))
+    sender_email = settings.email.sender_email
+    sender_password = settings.email.password
+    receiver_emails = [
+        address.strip()
+        for address in os.getenv("EMAIL_RECEIVERS", sender_email or "").split(",")
+        if address.strip()
+    ]
 
-    RECEIVER_EMAILS = []
-    EMAIL_SUBJECT = '测试邮件'
-    EMAIL_BODY_TEXT = '这是一封测试邮件，由Python脚本发送。'
-    EMAIL_BODY_HTML = """
-    <html>
-    <body>
-        <p><img src="cid:my_logo" alt="Python Logo"></p>
-        <h1>你好！</h1>
-        <p>这是一封<b>HTML</b>格式的测试邮件，由Python脚本发送。</p>
-        <p>祝你今天愉快！</p>
-    </body>
-    </html>
-    """
+    if not sender_email or not sender_password or not receiver_emails:
+        raise SystemExit(
+            "请先通过环境变量配置 SENDER_EMAIL、EMAIL_PASSWORD；"
+            "可选使用 EMAIL_RECEIVERS 指定逗号分隔的收件人。"
+        )
 
-    # --- 创建一个虚拟附件文件用于测试 ---
-    with open('test_attachment.txt', 'w', encoding='utf-8') as f:
-        f.write("这是一个测试附件的内容。")
-    ATTACHMENTS = ['test_attachment.txt']
-
-    print("--- 发送纯文本邮件 ---")
-    success_text = send_email(
-        sender_email=SENDER_EMAIL,
-        receiver_emails=RECEIVER_EMAILS,
-        subject=EMAIL_SUBJECT + " (纯文本)",
-        body=EMAIL_BODY_TEXT,
-        inline_images=[('test.png', 'my_logo')]
+    sent = send_email(
+        sender_email=sender_email,
+        receiver_emails=receiver_emails,
+        subject="Sophie 邮件连接测试",
+        body="这是一封由 Sophie 本地邮件适配器发送的连接测试邮件。",
+        sender_password=sender_password,
+        smtp_server=smtp_server,
+        smtp_port=smtp_port,
     )
-    print(f"纯文本邮件发送结果: {success_text}\n")
-
-    print("--- 发送HTML邮件带附件 ---")
-    success_html_attachment = send_email(
-        sender_email=SENDER_EMAIL,
-        receiver_emails=RECEIVER_EMAILS,
-        subject=EMAIL_SUBJECT + " (HTML带附件)",
-        body=EMAIL_BODY_HTML,
-        is_html=True,
-        attachments=ATTACHMENTS,
-        inline_images=[('test.png', 'my_logo')]
-    )
-    print(f"HTML带附件邮件发送结果: {success_html_attachment}\n")
-
-    # --- 清理测试附件 ---
-    if os.path.exists('test_attachment.txt'):
-        os.remove('test_attachment.txt')
-        print("已清理测试附件: test_attachment.txt")
+    raise SystemExit(0 if sent else 1)

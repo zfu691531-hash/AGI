@@ -1,6 +1,8 @@
 # Sophie（苏菲）本地桌面助手
 
 项目方向、阶段划分和当前进度统一记录在 [Sophie 项目总纲](docs/SOPHIE_PROJECT_MASTER_PLAN.md)。
+模块边界、兼容约束和“Agent 界微信”的渐进演进路径见
+[Sophie 仓库与目标架构](docs/architecture/REPOSITORY_MAP.md)。
 
 ### 现在可以做什么
 

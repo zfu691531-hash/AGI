@@ -9,6 +9,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HISTORICAL = {"Wolin", "Education", "WorkFlow"}
+TRANSITIONAL_SOPHIE_IMPORTS = {
+    "Sophie/api/router.py": {"AGI", "Base"},
+    "Sophie/agent/runtime.py": {"AGI"},
+    "Sophie/context/assembler.py": {"AGI"},
+    "Sophie/knowledge/processor.py": {"AGI", "Base"},
+    "Sophie/knowledge/retrieval.py": {"AGI"},
+    "Sophie/knowledge/service.py": {"AGI"},
+    "Sophie/knowledge/worker.py": {"AGI"},
+    "Sophie/mcp/gateway.py": {"AGI"},
+    "Sophie/runtime/wake_listener.py": {"AGI"},
+    "Sophie/services/local_voice_responder.py": {"AGI"},
+    "Sophie/services/request_orchestrator.py": {"AGI"},
+    "Sophie/settings/model_providers.py": {"Base"},
+    "Sophie/settings/service.py": {"AGI"},
+    "Sophie/voice/livekit_agent.py": {"AGI"},
+}
 
 
 def imported_roots(path: Path) -> set[str]:
@@ -56,6 +72,26 @@ class RepositoryBoundaryTest(unittest.TestCase):
                 overlap = imported_roots(path) & HISTORICAL
                 if overlap:
                     violations.append(f"{path.relative_to(ROOT)}: {sorted(overlap)}")
+        self.assertEqual(violations, [])
+
+    def test_sophie_legacy_dependency_debt_does_not_expand(self) -> None:
+        """Existing AGI adapters may shrink, but new cross-package imports fail."""
+        violations = []
+        for path in (ROOT / "Sophie").rglob("*.py"):
+            relative = path.relative_to(ROOT).as_posix()
+            allowed = TRANSITIONAL_SOPHIE_IMPORTS.get(relative, set())
+            unexpected = (imported_roots(path) & {"AGI", "Base"}) - allowed
+            if unexpected:
+                violations.append(f"{relative}: {sorted(unexpected)}")
+        self.assertEqual(violations, [])
+
+    def test_stable_sophie_contracts_do_not_import_legacy_or_infrastructure(self) -> None:
+        forbidden = {"AGI", "Base", "fastapi", "pymysql", "redis", "pymilvus"}
+        violations = []
+        for path in (ROOT / "Sophie/contracts").rglob("*.py"):
+            overlap = imported_roots(path) & forbidden
+            if overlap:
+                violations.append(f"{path.relative_to(ROOT)}: {sorted(overlap)}")
         self.assertEqual(violations, [])
 
     def test_public_startup_surface_does_not_reference_historical_products(self) -> None:

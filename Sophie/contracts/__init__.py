@@ -1,8 +1,51 @@
-"""Versioned, infrastructure-free Sophie runtime contracts."""
+"""Versioned, infrastructure-free contracts shared by Sophie modules."""
+
+from Sophie.contracts.agent_messaging import (
+    AGENT_MESSAGING_PROTOCOL_VERSION,
+    AgentAddress,
+    AgentCapability,
+    AgentEnvelope,
+    AgentManifest,
+    AgentMessageKind,
+    ArtifactReference,
+    CapabilityTransport,
+    DeliveryReceipt,
+    DeliveryStatus,
+)
 from Sophie.contracts.runtime import (
-    RUNTIME_CONTRACT_VERSION, AgentRuntimeRequest, ResolvedExecutionPlan,
-    ContextItem, ContextPack, PromptSegment, PromptBundle, CapabilityPlan,
-    RunEvent, TraceV2, VersionRef,
+    RUNTIME_CONTRACT_VERSION,
+    AgentRuntimeRequest,
+    CapabilityPlan,
+    ContextItem,
+    ContextPack,
+    PromptBundle,
+    PromptSegment,
+    ResolvedExecutionPlan,
+    RunEvent,
+    TraceV2,
+    VersionRef,
 )
 
-__all__ = ["RUNTIME_CONTRACT_VERSION", "AgentRuntimeRequest", "ResolvedExecutionPlan", "ContextItem", "ContextPack", "PromptSegment", "PromptBundle", "CapabilityPlan", "RunEvent", "TraceV2", "VersionRef"]
+__all__ = [
+    "AGENT_MESSAGING_PROTOCOL_VERSION",
+    "AgentAddress",
+    "AgentCapability",
+    "AgentEnvelope",
+    "AgentManifest",
+    "AgentMessageKind",
+    "ArtifactReference",
+    "CapabilityTransport",
+    "DeliveryReceipt",
+    "DeliveryStatus",
+    "RUNTIME_CONTRACT_VERSION",
+    "AgentRuntimeRequest",
+    "CapabilityPlan",
+    "ContextItem",
+    "ContextPack",
+    "PromptBundle",
+    "PromptSegment",
+    "ResolvedExecutionPlan",
+    "RunEvent",
+    "TraceV2",
+    "VersionRef",
+]
