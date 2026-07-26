@@ -52,6 +52,13 @@ describe('agent component catalog', () => {
     expect(getComponentType('tool')?.status).toBe('connected-readonly');
   });
 
+  it('reports the implemented memory, knowledge, and trace domains as connected', () => {
+    for (const type of ['memory', 'knowledge', 'trace']) {
+      expect(getComponentType(type)?.status).toBe('connected-readonly');
+      expect(getComponentType(type)?.phase).toBe('part-3');
+    }
+  });
+
   it('exposes the approved read-only instances through lookup helpers', () => {
     expect(getComponentType('prompt')?.instances.map(({ id }) => id)).toEqual([
       'default-chat',

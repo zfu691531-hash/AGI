@@ -146,18 +146,18 @@ export const agentComponents: ReadonlyArray<AgentComponentDefinition> = [
     impact: '未来修改会改变步骤顺序与执行路径；当前没有画布或流程执行。',
   },
   {
-    type: 'memory', name: 'Memory', categoryId: 'knowledge', status: 'planned', dependencies: ['storage', 'guardrail'], instances: [],
+    type: 'memory', name: 'Memory', categoryId: 'knowledge', status: 'connected-readonly', phase: 'part-3', dependencies: ['storage', 'guardrail'], instances: [],
     what: 'Memory 是在获准范围内保留并取回对后续对话有用的信息。',
     problem: '它解决跨轮或跨次交流时反复询问同一背景的问题。',
     example: '像一本经过主人同意记录的便签簿，需要时翻看，不是什么都永久保存。',
-    impact: '记录范围会影响个性化和隐私风险；长期记忆不在本阶段开放。',
+    impact: '记忆范围会影响个性化和隐私边界；正式记忆由提案确认、授权、编辑与彻底遗忘链路管理。',
   },
   {
-    type: 'knowledge', name: 'Knowledge', categoryId: 'knowledge', status: 'planned', dependencies: ['storage', 'connector'], instances: [],
+    type: 'knowledge', name: 'Knowledge', categoryId: 'knowledge', status: 'connected-readonly', phase: 'part-3', dependencies: ['storage', 'connector'], instances: [],
     what: 'Knowledge 是供 Agent 检索引用的文档、事实和结构化资料集合。',
     problem: '它解决模型不了解私有资料或需要依据指定来源回答的问题。',
     example: '像带目录的资料室，先找到相关材料，再依据材料回答。',
-    impact: '更新资料会影响可检索事实与引用范围，但不会自动改变模型本身。',
+    impact: '只有已就绪且获准绑定的资料会进入 Agent 上下文；启停或解绑会从下一轮请求立即生效。',
   },
   {
     type: 'connector', name: 'Connector', categoryId: 'capability', status: 'planned', phase: 'part-4', dependencies: ['guardrail'], instances: [],
@@ -181,11 +181,11 @@ export const agentComponents: ReadonlyArray<AgentComponentDefinition> = [
     impact: 'Runtime 变化可能影响所有请求；此目录只展示，绝不作为其配置来源。',
   },
   {
-    type: 'trace', name: 'Trace', categoryId: 'safety', status: 'planned', phase: 'part-3', dependencies: ['runtime', 'storage'], instances: [],
+    type: 'trace', name: 'Trace', categoryId: 'safety', status: 'connected-readonly', phase: 'part-3', dependencies: ['runtime', 'storage'], instances: [],
     what: 'Trace 是一次运行经过哪些组件、版本和步骤的可追踪记录。',
     problem: '它解决结果异常时无法判断请求走过什么路径、使用什么版本的问题。',
     example: '像快递物流轨迹，显示包裹经过哪些站点以及何时到达。',
-    impact: '记录越完整越利于排错，同时必须避免保存密钥和敏感配置原文。',
+    impact: '运行详情会展示 Agent 与组件版本、上下文来源、运行态授权和能力确认，同时禁止保存密钥与无关敏感正文。',
   },
   {
     type: 'evaluation', name: 'Evaluation', categoryId: 'safety', status: 'planned', phase: 'part-3', dependencies: ['trace'], instances: [],

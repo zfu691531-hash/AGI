@@ -106,6 +106,7 @@ describe('RunRecordDetailPage trace', () => {
     vi.mocked(getRunRecord).mockResolvedValue(record({
       context: { version: '2', memory_needed: true, knowledge_needed: true, requires_local_model: false, counts: { memory: 1 }, items: [{ item_id: 'k1', kind: 'knowledge', title: '项目手册', source: 'kb-1', sensitivity: 'private', cloud_allowed: false, score: 0.9 }] },
       memory: { mode: 'quick', recalled: [], granted_categories: ['profile'], graph_hops: 0 },
+      knowledge: { citations: [], authorization: { agent_id: 'writing-agent', bound_base_ids: ['kb-1'], eligible_base_ids: ['kb-1'], binding_ids: ['binding-1'], rejected: {} } },
       tool_confirmation: { confirmation_id: 'c1', summary: '创建验收目录', status: 'approved' },
       steps: [{ skill_name: 'create_folder', title: '创建目录', status: 'success' }],
     }));
@@ -113,6 +114,7 @@ describe('RunRecordDetailPage trace', () => {
     expect(await screen.findByRole('heading', { name: '上下文、授权与能力' })).toBeInTheDocument();
     expect(screen.getByText(/项目手册/)).toBeInTheDocument();
     expect(screen.getByText('通用记忆授权：profile')).toBeInTheDocument();
+    expect(screen.getByText('当前 Agent 已绑定 1 个知识库，本轮符合条件 1 个。')).toBeInTheDocument();
     expect(screen.getByText(/已允许：创建验收目录/)).toBeInTheDocument();
   });
 

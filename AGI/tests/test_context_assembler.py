@@ -139,6 +139,19 @@ class ContextAssemblerTest(unittest.TestCase):
         self.assertIn("私人项目的结论", assembler.compile(pack, for_cloud=False))
         self.assertEqual(assembler.compile(pack, for_cloud=True), "")
 
+    def test_memory_preference_request_does_not_enable_knowledge_retrieval(self):
+        assembler = SophieContextAssembler(memory_reader=lambda **_: [])
+
+        pack = assembler.assemble(
+            user_id="u1",
+            session_uuid="s1",
+            query="请根据我的偏好先给结论",
+            skill_results=[],
+        )
+
+        self.assertTrue(pack.memory_needed)
+        self.assertFalse(pack.knowledge_needed)
+
     def test_public_news_context_can_be_compiled_for_cloud_and_redacted(self):
         assembler = SophieContextAssembler(memory_reader=lambda **_: [])
         result = SkillResult(

@@ -64,7 +64,7 @@ PROVIDERS: dict[ModelProviderId, ProviderDefinition] = {
         model_env="DEEPSEEK_DEFAULT_MODEL",
         api_key_env="DEEPSEEK_API_KEY",
         default_base_url="https://api.deepseek.com",
-        default_model="deepseek-chat",
+        default_model="deepseek-v4-flash",
         allowed_hosts=frozenset({"api.deepseek.com"}),
     ),
     "ollama": ProviderDefinition(

@@ -30,7 +30,7 @@ class SophieContextAssembler:
         re.compile(r"(我们说过|项目决定|历史决定|之前的决定|上次的讨论)"),
     )
     KNOWLEDGE_MARKERS = (
-        "文档", "文件", "资料", "知识库", "根据", "总结", "pdf", "docx", "md",
+        "文档", "文件", "资料", "知识库", "总结", "pdf", "docx", "md",
     )
     _TOKEN_RE = re.compile(r"[a-zA-Z0-9_]{2,}|[\u4e00-\u9fff]{2,}")
 

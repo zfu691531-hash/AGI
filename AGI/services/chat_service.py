@@ -42,6 +42,7 @@ from Sophie.context.assembler import SophieContextAssembler
 from Sophie.context.schemas import ContextPack
 from Sophie.security.local_gate import LocalSafetyGate
 from Sophie.knowledge.retrieval import AgentKnowledgeRuntime
+from Sophie.knowledge.schemas import RetrievalResult
 
 logger = logging.getLogger(__name__)
 AI_UNAVAILABLE_MESSAGE = "抱歉，AI 服务暂时不可用，请检查模型密钥或稍后重试。"
@@ -126,15 +127,19 @@ class AGIChatService:
         )
         skill_results, agent_trace = self._skill_run_parts(agent_run)
         sources = self._collect_sources(skill_results)
-        knowledge = self._retrieve_knowledge(user_id, req)
-        knowledge_sources = self._knowledge_sources(knowledge)
-        sources.extend(knowledge_sources)
         context_pack = self.context_assembler.assemble(
             user_id=user_id,
             session_uuid=session.session_uuid,
             query=decision.safe_text,
             skill_results=skill_results,
         )
+        knowledge = self._retrieve_knowledge(
+            user_id,
+            req,
+            enabled=context_pack.knowledge_needed,
+        )
+        knowledge_sources = self._knowledge_sources(knowledge)
+        sources.extend(knowledge_sources)
         decision = self._decision_for_context(decision, context_pack)
         decision = self._decision_for_private_knowledge(decision, knowledge)
         if req.input_type == "realtime_voice" and decision.route is not ProcessingRoute.CLOUD_SEARCH:
@@ -432,15 +437,19 @@ class AGIChatService:
         )
         skill_results, agent_trace = self._skill_run_parts(agent_run)
         sources = self._collect_sources(skill_results)
-        knowledge = self._retrieve_knowledge(user_id, req)
-        knowledge_sources = self._knowledge_sources(knowledge)
-        sources.extend(knowledge_sources)
         context_pack = self.context_assembler.assemble(
             user_id=user_id,
             session_uuid=session.session_uuid,
             query=decision.safe_text,
             skill_results=skill_results,
         )
+        knowledge = self._retrieve_knowledge(
+            user_id,
+            req,
+            enabled=context_pack.knowledge_needed,
+        )
+        knowledge_sources = self._knowledge_sources(knowledge)
+        sources.extend(knowledge_sources)
         decision = self._decision_for_context(decision, context_pack)
         decision = self._decision_for_private_knowledge(decision, knowledge)
         if req.input_type == "realtime_voice" and decision.route is not ProcessingRoute.CLOUD_SEARCH:
@@ -1554,14 +1563,19 @@ class AGIChatService:
             sources.extend(source.to_dict() for source in result.sources)
         return sources
 
-    def _retrieve_knowledge(self, user_id: str, req: ChatRequest):
+    def _retrieve_knowledge(self, user_id: str, req: ChatRequest, *, enabled: bool = True):
         if not req.agent_id:
             return None
+        if not enabled:
+            return RetrievalResult(
+                query=req.message,
+                citations=(),
+                authorization=self.agent_knowledge_runtime.resolve_authorization(user_id, req.agent_id),
+            )
         try:
             return self.agent_knowledge_runtime.retrieve(user_id, req.agent_id, req.message)
         except Exception as exc:
             logger.warning("Agent knowledge retrieval degraded: %s", exc)
-            from Sophie.knowledge.schemas import RetrievalResult
             return RetrievalResult(query=req.message, citations=(), degraded=True, degradation_reason="knowledge_retrieval_unavailable")
 
     @staticmethod

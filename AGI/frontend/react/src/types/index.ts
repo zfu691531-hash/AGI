@@ -41,7 +41,19 @@ export interface AnswerRuntime {
   agent_version_id?: string;
   agent_version_number?: number;
   component_versions?: Record<string, string>;
-  knowledge?: { degraded?: boolean; degradation_reason?: string | null; citations?: Array<Record<string, unknown>> } | null;
+  knowledge?: {
+    degraded?: boolean;
+    degradation_reason?: string | null;
+    citations?: Array<Record<string, unknown>>;
+    authorization?: {
+      version?: string;
+      agent_id?: string;
+      bound_base_ids?: string[];
+      eligible_base_ids?: string[];
+      binding_ids?: string[];
+      rejected?: Record<string, number>;
+    } | null;
+  } | null;
   route?: string;
   provider?: string;
   model?: string;

@@ -1,5 +1,6 @@
 from AGI.services.chat_service import AGIChatService
-from Sophie.knowledge.schemas import KnowledgeCitation, RetrievalResult
+from AGI.models.schemas import ChatRequest
+from Sophie.knowledge.schemas import KnowledgeAuthorizationSummary, KnowledgeCitation, RetrievalResult
 
 
 def result():
@@ -29,3 +30,29 @@ def test_knowledge_context_is_inserted_before_current_user_request():
     applied = AGIChatService._apply_knowledge_context(messages, result())
     assert [item["role"] for item in applied] == ["system", "system", "user"]
     assert "[K1]" in applied[1]["content"]
+
+
+def test_bound_knowledge_is_not_retrieved_for_non_knowledge_turn(monkeypatch):
+    service = AGIChatService()
+    authorization = KnowledgeAuthorizationSummary(agent_id="agent-a")
+    calls = []
+    monkeypatch.setattr(
+        service.agent_knowledge_runtime,
+        "resolve_authorization",
+        lambda user_id, agent_id: authorization,
+    )
+    monkeypatch.setattr(
+        service.agent_knowledge_runtime,
+        "retrieve",
+        lambda *args: calls.append(args),
+    )
+
+    gated = service._retrieve_knowledge(
+        "user-a",
+        ChatRequest(message="请记住我偏好先给结论", agent_id="agent-a"),
+        enabled=False,
+    )
+
+    assert calls == []
+    assert gated.citations == ()
+    assert gated.authorization is authorization
