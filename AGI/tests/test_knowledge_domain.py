@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from Sophie.knowledge.processor import StructureAwareChunker
 from Sophie.knowledge.retrieval import AgentKnowledgeRuntime, KnowledgeRetriever
-from Sophie.knowledge.schemas import KnowledgeBaseCreate, KnowledgeCitation, RetrievalResult
+from Sophie.knowledge.schemas import KnowledgeAuthorizationSummary, KnowledgeBaseCreate, KnowledgeCitation, RetrievalResult
 from Sophie.knowledge.service import KnowledgeService
 from Sophie.knowledge.storage import LocalKnowledgeStorage
 
@@ -100,9 +100,9 @@ def test_agent_unbinding_reports_a_failed_persistence_update(monkeypatch):
 
 
 def test_agent_runtime_resolves_only_currently_enabled_owned_bindings(monkeypatch):
-    enabled = type("Binding", (), {"knowledge_base_id": "kb-ready"})()
-    disabled_base = type("Binding", (), {"knowledge_base_id": "kb-disabled"})()
-    foreign = type("Binding", (), {"knowledge_base_id": "kb-foreign"})()
+    enabled = type("Binding", (), {"binding_id": "bind-ready", "knowledge_base_id": "kb-ready"})()
+    disabled_base = type("Binding", (), {"binding_id": "bind-disabled", "knowledge_base_id": "kb-disabled"})()
+    foreign = type("Binding", (), {"binding_id": "bind-foreign", "knowledge_base_id": "kb-foreign"})()
     calls = []
 
     monkeypatch.setattr(
@@ -123,12 +123,21 @@ def test_agent_runtime_resolves_only_currently_enabled_owned_bindings(monkeypatc
 
     assert AgentKnowledgeRuntime.authorized_base_ids("user-a", "agent-a") == ("kb-ready",)
     assert all(call["user_id"] == "user-a" for call in calls)
+    summary = AgentKnowledgeRuntime.resolve_authorization("user-a", "agent-a")
+    assert summary.model_dump() == {
+        "version": "knowledge-grant-v1", "agent_id": "agent-a",
+        "bound_base_ids": ("kb-ready", "kb-disabled", "kb-foreign"),
+        "eligible_base_ids": ("kb-ready",), "binding_ids": ("bind-ready", "bind-disabled", "bind-foreign"),
+        "rejected": {"base_missing_or_cross_user": 1, "base_disabled_or_inactive": 1},
+    }
 
 
 def test_agent_runtime_rechecks_binding_scope_before_every_retrieval(monkeypatch):
     runtime = AgentKnowledgeRuntime()
     calls = []
-    monkeypatch.setattr(runtime, "authorized_base_ids", lambda *_args: ("kb-1",))
+    monkeypatch.setattr(runtime, "resolve_authorization", lambda *_args: KnowledgeAuthorizationSummary(
+        agent_id="agent", eligible_base_ids=("kb-1",),
+    ))
 
     class Retriever:
         def retrieve_for_bases(self, *args):
@@ -136,6 +145,40 @@ def test_agent_runtime_rechecks_binding_scope_before_every_retrieval(monkeypatch
             return RetrievalResult(query="项目", citations=())
 
     monkeypatch.setattr("Sophie.knowledge.retrieval.KnowledgeRetriever", Retriever)
-    runtime.retrieve("user", "agent", "项目", top_k=3)
+    result = runtime.retrieve("user", "agent", "项目", top_k=3)
 
     assert calls == [("user", ("kb-1",), "项目", 3)]
+    assert result.authorization.agent_id == "agent"
+    assert result.authorization.eligible_base_ids == ("kb-1",)
+
+
+def test_retrieval_rejects_stale_cross_scope_vector_candidate(monkeypatch):
+    base = type("Base", (), {"enabled": 1, "lifecycle_status": "active"})()
+    document = type("Document", (), {
+        "document_id": "doc-1", "ingestion_status": "ready", "active_index_version": 1,
+        "current_revision": 2, "filename": "手册.md",
+    })()
+    monkeypatch.setattr("Sophie.knowledge.retrieval.configured_reranker", lambda: None)
+    monkeypatch.setattr("Sophie.knowledge.retrieval.AGIKnowledgeBase.find_one_by", lambda **_: base)
+    monkeypatch.setattr("Sophie.knowledge.retrieval.AGIKnowledgeDocument.find_by", lambda **_: [document])
+
+    class Embedding:
+        def embed(self, text):
+            return [0.0] * 1024
+
+    class Vector:
+        @classmethod
+        def hybrid_recall(cls, *_args):
+            return [
+                {"chunk_id": "foreign", "document_id": "doc-1", "knowledge_base_id": "kb-foreign", "index_version": 1,
+                 "filename": "other.md", "content": "不应暴露", "score": 1.0},
+                {"chunk_id": "owned", "document_id": "doc-1", "knowledge_base_id": "kb-owned", "index_version": 1,
+                 "filename": "手册.md", "content": "可引用", "score": 0.9},
+            ]
+
+    result = KnowledgeRetriever(embedding_provider=Embedding(), vector_model=Vector()).retrieve_for_bases(
+        "user", ("kb-owned",), "可引用", top_k=2,
+    )
+    assert [item.citation_id for item in result.citations] == ["K1"]
+    assert result.citations[0].knowledge_base_id == "kb-owned"
+    assert result.citations[0].document_revision == 2

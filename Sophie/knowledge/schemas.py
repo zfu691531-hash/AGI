@@ -114,8 +114,26 @@ class KnowledgeCitation(BaseModel):
     rerank_score: float | None = None
 
 
+class KnowledgeAuthorizationSummary(BaseModel):
+    """The per-turn knowledge grant snapshot, safe to retain in a run trace.
+
+    Knowledge bindings are deliberately runtime authorizations rather than an
+    attribute copied into an Agent version.  This summary therefore describes
+    exactly the scope that was resolved immediately before retrieval, without
+    including document contents or user identifiers.
+    """
+
+    version: Literal["knowledge-grant-v1"] = "knowledge-grant-v1"
+    agent_id: str
+    bound_base_ids: tuple[str, ...] = ()
+    eligible_base_ids: tuple[str, ...] = ()
+    binding_ids: tuple[str, ...] = ()
+    rejected: dict[str, int] = Field(default_factory=dict)
+
+
 class RetrievalResult(BaseModel):
     query: str
     citations: tuple[KnowledgeCitation, ...]
     degraded: bool = False
     degradation_reason: str | None = None
+    authorization: KnowledgeAuthorizationSummary | None = None

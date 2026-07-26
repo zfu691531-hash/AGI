@@ -4,7 +4,7 @@ import re
 from AGI.models.db.knowledge import AGIKnowledgeBase, AGIKnowledgeChunk, AGIKnowledgeDocument
 from AGI.models.vdb.knowledge_vector import AGIKnowledgeVector
 from AGI.providers.embedding_provider import configured_embedding_provider
-from Sophie.knowledge.schemas import KnowledgeCitation, RetrievalResult
+from Sophie.knowledge.schemas import KnowledgeAuthorizationSummary, KnowledgeCitation, RetrievalResult
 from Sophie.knowledge.reranker import configured_reranker
 
 
@@ -23,9 +23,13 @@ class KnowledgeRetriever:
         self.reranker = reranker if reranker is not None else configured_reranker()
 
     def retrieve_for_bases(self, user_id: str, knowledge_base_ids: tuple[str, ...], query: str, top_k: int = 6) -> RetrievalResult:
+        # Recheck ownership and lifecycle here even when callers already
+        # resolved a binding.  A vector index must never be allowed to expand
+        # the SQL authorization scope between resolution and recall.
         allowed = tuple(
             item for item in knowledge_base_ids
-            if (base := AGIKnowledgeBase.find_one_by(user_id=user_id, knowledge_base_id=item)) is not None and base.enabled
+            if (base := AGIKnowledgeBase.find_one_by(user_id=user_id, knowledge_base_id=item)) is not None
+            and base.enabled and getattr(base, "lifecycle_status", "active") == "active"
         )
         if not allowed:
             return RetrievalResult(query=query, citations=())
@@ -52,6 +56,10 @@ class KnowledgeRetriever:
             candidates = self._lexical_candidates(user_id, allowed, query, limit=max(top_k * 8, 30))
         valid = []
         for candidate in candidates:
+            # Defend against stale/mis-scoped vector rows.  The vector query is
+            # an optimization, not the authorization decision.
+            if candidate.get("knowledge_base_id") not in allowed:
+                continue
             document = documents.get(candidate.get("document_id"))
             if document is None or candidate.get("index_version") != document.active_index_version:
                 continue
@@ -113,7 +121,7 @@ class KnowledgeRetriever:
 
 class AgentKnowledgeRuntime:
     @staticmethod
-    def authorized_base_ids(user_id: str, agent_id: str) -> tuple[str, ...]:
+    def resolve_authorization(user_id: str, agent_id: str) -> KnowledgeAuthorizationSummary:
         """Resolve the *current* knowledge scope for one agent turn.
 
         Bindings are runtime authorization, not a property copied into an Agent
@@ -126,20 +134,43 @@ class AgentKnowledgeRuntime:
         bindings = AGIAgentKnowledgeBinding.find_by(
             user_id=user_id, agent_id=agent_id, enabled=1, limit=100,
         )
+        bound: list[str] = []
+        binding_ids: list[str] = []
         allowed: list[str] = []
+        rejected = {"base_missing_or_cross_user": 0, "base_disabled_or_inactive": 0}
         for binding in bindings:
+            bound.append(binding.knowledge_base_id)
+            if getattr(binding, "binding_id", None):
+                binding_ids.append(binding.binding_id)
             base = AGIKnowledgeBase.find_one_by(
                 user_id=user_id, knowledge_base_id=binding.knowledge_base_id,
             )
-            if base is None or not base.enabled or base.lifecycle_status == "deleted":
+            if base is None:
+                rejected["base_missing_or_cross_user"] += 1
+                continue
+            if not base.enabled or getattr(base, "lifecycle_status", "active") != "active":
+                rejected["base_disabled_or_inactive"] += 1
                 continue
             allowed.append(binding.knowledge_base_id)
-        return tuple(dict.fromkeys(allowed))
+        return KnowledgeAuthorizationSummary(
+            agent_id=agent_id,
+            bound_base_ids=tuple(dict.fromkeys(bound)),
+            eligible_base_ids=tuple(dict.fromkeys(allowed)),
+            binding_ids=tuple(dict.fromkeys(binding_ids)),
+            rejected={key: value for key, value in rejected.items() if value},
+        )
+
+    @staticmethod
+    def authorized_base_ids(user_id: str, agent_id: str) -> tuple[str, ...]:
+        """Compatibility helper for callers that only need eligible IDs."""
+        return AgentKnowledgeRuntime.resolve_authorization(user_id, agent_id).eligible_base_ids
 
     def retrieve(self, user_id: str, agent_id: str, query: str, top_k: int = 6) -> RetrievalResult:
-        return KnowledgeRetriever().retrieve_for_bases(
-            user_id, self.authorized_base_ids(user_id, agent_id), query, top_k,
+        authorization = self.resolve_authorization(user_id, agent_id)
+        result = KnowledgeRetriever().retrieve_for_bases(
+            user_id, authorization.eligible_base_ids, query, top_k,
         )
+        return result.model_copy(update={"authorization": authorization})
 
     @staticmethod
     def context_message(result: RetrievalResult) -> dict | None:
