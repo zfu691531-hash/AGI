@@ -45,7 +45,25 @@ def validate_draft(draft: RegistryComponentDraft, published_lookup: dict[tuple[s
     if draft.component_type in _SUPPORTED_ASSETS and selected_asset not in _SUPPORTED_ASSETS[draft.component_type]:
         return [RegistryValidationError(code="unsupported_asset_ref", message="只能选择 Sophie 已支持的运行资产。")]
     if draft.component_type == "skill":
-        for step in draft.config.get("steps", []):
+        steps = draft.config.get("steps", [])
+        if not isinstance(steps, list):
+            return [RegistryValidationError(code="invalid_skill_steps", message="Skill 步骤必须是列表。")]
+        # v1 workflows are intentionally a bounded recipe, not a general
+        # purpose agent/programming surface. Context retrieval is a pipeline
+        # stage and never appears in the model's tool catalogue.
+        stages = [step.get("stage") for step in steps]
+        # Existing published recipes predate explicit ``stage``.  Keep them
+        # readable/testable during migration; every new staged recipe is
+        # strictly bounded by the v1 pipeline below.
+        if any(stage is not None for stage in stages) and stages != ["retrieve_context", "prompt", "tool", "format_output"]:
+            return [RegistryValidationError(code="unsupported_skill_pipeline", message="首期 Skill 只能按 retrieve_context → prompt → tool → format_output 顺序执行。")]
+        for step in steps:
+            if not isinstance(step, dict):
+                return [RegistryValidationError(code="invalid_skill_step", message="Skill 步骤必须是对象。")]
+            if step.get("stage") == "retrieve_context":
+                if set(step).difference({"stage", "mode", "budget"}):
+                    return [RegistryValidationError(code="invalid_context_step", message="上下文检索步骤不能携带可执行引用。")]
+                continue
             reference = (step.get("component_type", ""), step.get("component_id", ""))
             if reference not in published_lookup:
                 return [RegistryValidationError(code="dependency_not_published", message="Skill 步骤必须引用已发布组件。")]

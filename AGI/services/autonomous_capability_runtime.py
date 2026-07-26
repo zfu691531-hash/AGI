@@ -9,6 +9,7 @@ from typing import Any
 from AGI.registry.schemas import RegistryComponentDraft, RegistrySnapshot
 from AGI.services.agent_runtime import ResolvedAgent
 from AGI.services.tool_gateway import PendingToolConfirmation, ToolGateway
+from AGI.services.skill_pipeline import SkillPipeline
 from AGI.skills.core.base import SkillContext
 from AGI.skills.core.registry import SkillRegistry
 from Sophie.services.request_orchestrator import DirectResponse
@@ -100,6 +101,7 @@ class AutonomousCapabilityRuntime:
         self.skill_registry = skill_registry
         self.gateway = gateway or ToolGateway()
         self.learning = learning or CapabilityLearningService()
+        self.pipeline = SkillPipeline(skill_registry, self.gateway)
 
     def run(self, provider, user_id: str, session_uuid: str, message_uuid: str, user_text: str,
             resolved: ResolvedAgent, snapshot: RegistrySnapshot, registry_trace: dict,
@@ -248,6 +250,19 @@ class AutonomousCapabilityRuntime:
             if isinstance(response, PendingToolConfirmation):
                 return response
             return response.answer, response.skill_runs, response.sources
+        if binding.component_type == "skill":
+            component = next((item for item in snapshot.components if item.component_id == binding.component_id), None)
+            if component is not None and self.pipeline.is_v1_recipe(component.config):
+                # Context is populated by the chat pipeline before this runtime
+                # is entered.  The recipe never gains raw memory/KB access.
+                result = self.pipeline.execute(
+                    component, user_id=user_id, session_uuid=session_uuid, message_uuid=message_uuid,
+                    user_text=str(arguments.get("input") or user_text), context_text="", resolved=resolved,
+                    snapshot=snapshot, registry_trace=registry_trace, permission_mode=permission_mode,
+                )
+                if isinstance(result, PendingToolConfirmation):
+                    return result
+                return result.text, result.steps, []
         started = time.monotonic()
         if binding.component_type == "tool":
             skill = self.skill_registry.get(binding.operation)

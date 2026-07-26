@@ -37,6 +37,10 @@ class ToolGateway:
     """Single safe execution boundary for Sophie-owned and catalogued MCP tools."""
 
     _pending: dict[str, PendingToolConfirmation] = {}
+    # A write confirmation is deliberately one-shot.  This extra ledger makes
+    # retries of the same message safe when an HTTP client reconnects after a
+    # successful response was lost.
+    _idempotent_writes: dict[str, DirectResponse] = {}
     _lock = RLock()
 
     @staticmethod
@@ -71,6 +75,26 @@ class ToolGateway:
         status = "success" if result.success else "failed"
         return DirectResponse(answer=result.content, route="runtime_tool", provider="sophie-tool",
                               skill_runs=[self._tool_step(item.component_id, implementation.name, status, duration, result.error_msg)])
+
+    def invoke_tool(self, user_id: str, session_uuid: str, message_uuid: str, resolved: ResolvedAgent,
+                    snapshot: RegistrySnapshot, component_id: str, operation: str, user_input: str) -> DirectResponse:
+        """Gateway entry for registry Tools; only audited built-ins may cross it."""
+        if component_id not in set(resolved.tool_component_ids):
+            raise ValueError("agent_capability_not_allowed")
+        item = next((entry for entry in snapshot.components if entry.component_type == "tool" and entry.component_id == component_id), None)
+        implementation = (item.config.get("implementation_ref") or item.config.get("asset_ref")) if item else None
+        if implementation != operation or operation not in {"calculator", "datetime"}:
+            raise ValueError("tool_not_allowed")
+        if operation == "calculator" and not isinstance(user_input, str):
+            raise ValueError("tool_invalid_argument:expression")
+        skill = CalculatorSkill() if operation == "calculator" else DateTimeSkill()
+        started = time.monotonic()
+        result = skill.run(SkillContext(user_id=user_id, session_uuid=session_uuid,
+                                        message_uuid=message_uuid, user_input=user_input))
+        return DirectResponse(answer=result.content, route="runtime_tool", provider="sophie-tool", success=result.success,
+                              error_msg=result.error_msg, skill_runs=[self._tool_step(
+                                  component_id, operation, "success" if result.success else "failed",
+                                  int((time.monotonic() - started) * 1000), result.error_msg)])
 
     def plan_mcp(self, user_id: str, session_uuid: str, message_uuid: str, text: str,
                  resolved: ResolvedAgent, snapshot: RegistrySnapshot, registry_trace: dict,
@@ -150,13 +174,16 @@ class ToolGateway:
                      if entry.component_type == "mcp" and entry.component_id == component_id), None)
         if item is None or tool_name not in set(item.config.get("enabled_tools", ())):
             raise ValueError("mcp_tool_not_allowed")
+        self._validate_mcp_arguments(tool_name, arguments)
         write_tools = {"create_folder", "write_text"}
         is_write = tool_name in write_tools
         if self._requires_confirmation(is_write, item.config, permission_mode):
             summary = self._confirmation_summary(item.name, tool_name, arguments)
             return self._create_pending(user_id, session_uuid, message_uuid, resolved, registry_trace,
                                         item, snapshot, tool_name, arguments, summary)
-        return self._execute(component_id, item.config, tool_name, arguments)
+        return self._execute(component_id, item.config, tool_name, arguments,
+                             idempotency_key=self._idempotency_key(user_id, session_uuid, message_uuid,
+                                                                    component_id, tool_name, arguments) if is_write else None)
 
     def resolve(self, confirmation_id: str, user_id: str, allow: bool, snapshot: RegistrySnapshot):
         with self._lock:
@@ -178,7 +205,11 @@ class ToolGateway:
         current_digest = self._config_digest(item.config)
         if current_version != pending.component_version_id or current_digest != pending.component_config_digest:
             raise ValueError("tool_confirmation_configuration_changed")
-        return pending, self._execute(pending.component_id, pending.component_config, pending.tool_name, pending.arguments)
+        return pending, self._execute(
+            pending.component_id, pending.component_config, pending.tool_name, pending.arguments,
+            idempotency_key=self._idempotency_key(pending.user_id, pending.session_uuid, pending.message_uuid,
+                                                   pending.component_id, pending.tool_name, pending.arguments),
+        )
 
     def list_pending(self, user_id: str, session_uuid: str | None = None):
         now = time.time()
@@ -214,13 +245,29 @@ class ToolGateway:
             return True
         return False
 
-    def _execute(self, component_id: str, config: dict, tool_name: str, arguments: dict) -> DirectResponse:
+    def _execute(self, component_id: str, config: dict, tool_name: str, arguments: dict,
+                 idempotency_key: str | None = None) -> DirectResponse:
+        self._validate_mcp_arguments(tool_name, arguments)
+        if idempotency_key:
+            with self._lock:
+                prior = self._idempotent_writes.get(idempotency_key)
+            if prior is not None:
+                # Preserve the user-visible answer, but make replay auditable.
+                return DirectResponse(answer=prior.answer, route=prior.route, provider=prior.provider,
+                                      sources=prior.sources, success=prior.success, error_msg=prior.error_msg,
+                                      skill_runs=[{**step, "idempotent_replay": True} for step in prior.skill_runs])
         started = time.monotonic()
         try:
             from Sophie.mcp.client import client_for
             answer = client_for(str(config["server_definition_id"]), str(config["root_path"]), int(config.get("timeout_ms", 10000))).call(tool_name, arguments)
             duration = int((time.monotonic() - started) * 1000)
-            return DirectResponse(answer=answer, route="mcp_tool", provider="sophie-mcp", skill_runs=[self._step(component_id, tool_name, "success", duration)])
+            response = DirectResponse(answer=answer, route="mcp_tool", provider="sophie-mcp",
+                                      skill_runs=[self._step(component_id, tool_name, "success", duration,
+                                                            component_version=config.get("version_id"))])
+            if idempotency_key:
+                with self._lock:
+                    self._idempotent_writes[idempotency_key] = response
+            return response
         except (OSError, UnicodeError, ValueError, RuntimeError, TimeoutError) as exc:
             duration = int((time.monotonic() - started) * 1000)
             return DirectResponse(
@@ -233,6 +280,30 @@ class ToolGateway:
     def _config_digest(config: dict) -> str:
         payload = json.dumps(config, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _idempotency_key(user_id: str, session_uuid: str, message_uuid: str, component_id: str,
+                         tool_name: str, arguments: dict) -> str:
+        payload = json.dumps(arguments, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(f"{user_id}|{session_uuid}|{message_uuid}|{component_id}|{tool_name}|{payload}".encode()).hexdigest()
+
+    @staticmethod
+    def _validate_mcp_arguments(tool_name: str, arguments: dict) -> None:
+        """Small locked schema gate; model output is never passed through unchecked."""
+        if not isinstance(arguments, dict):
+            raise ValueError("mcp_arguments_must_be_object")
+        required = {
+            "read_text": ("relative_path",), "file_info": ("relative_path",),
+            "search_files": ("query",), "create_folder": ("relative_path",),
+            "write_text": ("relative_path", "content"),
+        }.get(tool_name, ())
+        for name in required:
+            if not isinstance(arguments.get(name), str) or not arguments[name].strip():
+                raise ValueError(f"mcp_invalid_argument:{name}")
+        if tool_name == "git_log" and "max_count" in arguments:
+            value = arguments["max_count"]
+            if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 30:
+                raise ValueError("mcp_invalid_argument:max_count")
 
     @staticmethod
     def _safe_target(root: Path, relative: str) -> Path:
@@ -274,9 +345,11 @@ class ToolGateway:
         return f"通过“{component_name}”{action}" + (f"“{target}”" if target else "")
 
     @staticmethod
-    def _step(component_id: str, tool_name: str, status: str, duration_ms: int, error: str | None = None):
+    def _step(component_id: str, tool_name: str, status: str, duration_ms: int, error: str | None = None,
+              component_version: str | None = None):
         return {"run_uuid": uuid.uuid4().hex, "skill_name": tool_name, "title": f"MCP · {tool_name}", "status": status,
-                "success": status == "success", "duration_ms": duration_ms, "component_id": component_id, "error_msg": error}
+                "success": status == "success", "duration_ms": duration_ms, "component_id": component_id,
+                "component_version": component_version, "error_msg": error}
 
     @staticmethod
     def _tool_step(component_id: str, tool_name: str, status: str, duration_ms: int, error: str | None = None):
