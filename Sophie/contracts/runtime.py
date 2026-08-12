@@ -35,6 +35,31 @@ class AgentRuntimeRequest(RuntimeContract):
     requested_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+class RuntimeConversationMessage(RuntimeContract):
+    role: Literal["system", "user", "assistant"]
+    content: str = Field(min_length=1, max_length=100_000)
+
+
+class RuntimeInvocation(RuntimeContract):
+    """One transport-independent turn handed to a replaceable Agent runtime."""
+
+    request: AgentRuntimeRequest
+    instructions: str | None = Field(default=None, max_length=100_000)
+    conversation_history: tuple[RuntimeConversationMessage, ...] = ()
+    model: str | None = Field(default=None, min_length=1, max_length=160)
+
+
+class RuntimeCapabilities(RuntimeContract):
+    runtime_id: str = Field(min_length=1, max_length=120)
+    available: bool = False
+    streaming: bool = False
+    cancellation: bool = False
+    approval: bool = False
+    session_continuity: bool = False
+    desktop_control: bool = False
+    status: Literal["ready", "degraded", "unavailable"] = "unavailable"
+
+
 class ResolvedExecutionPlan(RuntimeContract):
     request_id: str
     requested_agent_id: str | None = None

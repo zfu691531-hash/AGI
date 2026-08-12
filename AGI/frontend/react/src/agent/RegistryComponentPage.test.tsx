@@ -71,4 +71,26 @@ describe('RegistryComponentPage', () => {
     expect(await screen.findByRole('heading', { name: '结构化配置' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '复制为新版本' })).not.toBeInTheDocument();
   });
+
+  it('edits a bounded desktop Skill without exposing arbitrary code execution', async () => {
+    const desktopSkill = {
+      component_id: 'my-desktop-skill', component_type: 'skill', origin: 'user', name: '我的桌面技能',
+      config: { kind: 'desktop_automation', implementation_ref: 'desktop_browser_search', description: '搜索', triggers: ['搜索{query}'], procedure: ['打开浏览器搜索 {query}'], confirmation_policy: 'sensitive_only', enabled: true, steps: [] },
+    } as const;
+    vi.mocked(api.getRegistryComponent).mockResolvedValue(desktopSkill);
+    vi.mocked(api.saveRegistryDraft).mockImplementation(async value => value);
+
+    render(<RegistryComponentPage componentType="skill" componentId="my-desktop-skill" onNavigate={vi.fn()} />);
+
+    expect(await screen.findByRole('combobox', { name: 'Skill 类型' })).toHaveValue('desktop_automation');
+    expect(screen.getByRole('combobox', { name: '桌面能力' })).toHaveValue('desktop_browser_search');
+    fireEvent.change(screen.getByLabelText('触发说法'), { target: { value: '帮我查{query}\n搜索一下{query}' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }));
+
+    await waitFor(() => expect(api.saveRegistryDraft).toHaveBeenCalledWith(expect.objectContaining({
+      component_type: 'skill',
+      config: expect.objectContaining({ triggers: ['帮我查{query}', '搜索一下{query}'] }),
+    })));
+    expect(screen.queryByLabelText('脚本')).not.toBeInTheDocument();
+  });
 });

@@ -135,6 +135,7 @@ export type RealtimeVoiceSession = {
   expires_at: number;
   transport: 'livekit-webrtc';
   microphone_active: false;
+  desktop_control_enabled: boolean;
 };
 
 export async function createRealtimeVoiceSession(body: {
@@ -142,6 +143,7 @@ export async function createRealtimeVoiceSession(body: {
   agent_id?: string;
   memory_mode: 'auto' | 'quick' | 'deep';
   voice_id: string;
+  desktop_control_enabled: boolean;
 }) {
   const res = await request<ApiEnvelope<RealtimeVoiceSession>>('/agi/voice/realtime/sessions', {
     method: 'POST',

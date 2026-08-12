@@ -10,6 +10,11 @@ from AGI.models.schemas import ChatRequest
 from AGI.services.chat_service import AGIChatService
 from Base.Repository.base.connectionManager import ConnectionManager
 from Sophie.observability.runtime_monitor import runtime_monitor
+from AGI.api.hermes_runtime_router import router as hermes_runtime_router
+from Sophie.runtime.hermes import (
+    HermesRuntimeConfigurationError,
+    create_hermes_runtime_from_environment,
+)
 from Sophie.settings.model_providers import (
     ModelProviderConfigurationError,
     ModelProviderSettingsService,
@@ -24,6 +29,7 @@ from Sophie.settings.service import MySQLSophieSettingsStore, SettingsStoreError
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sophie", tags=["Sophie"])
+router.include_router(hermes_runtime_router)
 
 
 def get_sophie_settings_service() -> SophieSettingsService:
@@ -113,6 +119,36 @@ def diagnostics(limit: int = 50, user_id: str = Depends(get_sophie_local_user_id
             "events": runtime_monitor.list_events(limit=limit),
         }
     }
+
+
+@router.get("/runtime/hermes")
+def hermes_runtime_status(user_id: str = Depends(get_sophie_local_user_id)):
+    """Expose sanitized readiness without returning endpoints or credentials."""
+    try:
+        runtime = create_hermes_runtime_from_environment()
+        if runtime is None:
+            return {
+                "data": {
+                    "mode": "disabled",
+                    "capabilities": {
+                        "runtime_id": "hermes-agent",
+                        "available": False,
+                        "streaming": False,
+                        "cancellation": False,
+                        "approval": False,
+                        "session_continuity": False,
+                        "desktop_control": False,
+                        "status": "unavailable",
+                    },
+                }
+            }
+        try:
+            capabilities = runtime.inspect().model_dump(exclude={"contract_version"})
+            return {"data": {"mode": runtime.config.mode, "capabilities": capabilities}}
+        finally:
+            runtime.close()
+    except HermesRuntimeConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/settings")

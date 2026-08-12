@@ -16,6 +16,7 @@ class RealtimeVoiceServiceTest(unittest.TestCase):
                 agent_id="writing-agent",
                 memory_mode="deep",
                 voice_id="cosyvoice-default",
+                desktop_control_enabled=True,
             )
         )
 
@@ -35,6 +36,8 @@ class RealtimeVoiceServiceTest(unittest.TestCase):
         self.assertEqual(metadata["agent_id"], "writing-agent")
         self.assertEqual(metadata["memory_mode"], "deep")
         self.assertEqual(metadata["input_type"], "realtime_voice")
+        self.assertTrue(metadata["desktop_control_enabled"])
+        self.assertTrue(result["desktop_control_enabled"])
 
 
 if __name__ == "__main__":

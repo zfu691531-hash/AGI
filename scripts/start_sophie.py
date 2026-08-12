@@ -483,9 +483,9 @@ class SophieLauncher:
         except Exception as exc:
             raise StartupError("Ollama 尚未运行。请先打开 Ollama App。") from exc
         if not ollama_has_model(payload, "qwen3:8b"):
-            raise StartupError("缺少本地模型 qwen3:8b。请先运行：ollama pull qwen3:8b")
-        if not ollama_has_model(payload, "qwen3:1.7b"):
-            raise StartupError("缺少实时语音模型 qwen3:1.7b。请先运行：ollama pull qwen3:1.7b")
+            raise StartupError("缺少本地隐私模型 qwen3:8b。请先运行：ollama pull qwen3:8b")
+        if not ollama_has_model(payload, "bge-m3:latest"):
+            raise StartupError("缺少本地知识库模型 bge-m3。请先运行：ollama pull bge-m3")
 
     def _compose_command(self, docker: str, *args: str) -> list[str]:
         return [
@@ -544,8 +544,8 @@ def run(
     else:
         active_launcher.preflight()
     output("MySQL：就绪")
-    output("Ollama qwen3:8b：就绪")
-    output("Ollama qwen3:1.7b 实时语音：就绪")
+    output("Ollama qwen3:8b 隐私脱敏：就绪")
+    output("Ollama bge-m3 知识库向量：就绪")
 
     if check_only:
         active_launcher.require_application_ready()

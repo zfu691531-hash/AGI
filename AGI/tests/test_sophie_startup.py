@@ -161,7 +161,7 @@ class SophieStartupTest(unittest.TestCase):
                 root=root,
                 runner=runner,
                 which=lambda name: f"/usr/local/bin/{name}",
-                get_json=lambda url: events.append(url) or {"models": [{"name": "qwen3:8b"}, {"name": "qwen3:1.7b"}]},
+                get_json=lambda url: events.append(url) or {"models": [{"name": "qwen3:8b"}, {"name": "bge-m3:latest"}]},
                 sleep=lambda _: None,
             )
 
@@ -248,7 +248,7 @@ class SophieStartupTest(unittest.TestCase):
                 which=lambda name: (
                     f"/usr/local/bin/{name}" if name in {"docker", "ollama"} else None
                 ),
-                get_json=lambda _: {"models": [{"name": "qwen3:8b"}, {"name": "qwen3:1.7b"}]},
+                get_json=lambda _: {"models": [{"name": "qwen3:8b"}, {"name": "bge-m3:latest"}]},
                 sleep=lambda _: None,
             )
 

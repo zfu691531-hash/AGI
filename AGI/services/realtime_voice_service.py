@@ -18,6 +18,7 @@ class RealtimeVoiceSessionRequest:
     agent_id: str | None = None
     memory_mode: str = "auto"
     voice_id: str = "kokoro-qinglan"
+    desktop_control_enabled: bool = False
 
 
 class RealtimeVoiceService:
@@ -33,6 +34,7 @@ class RealtimeVoiceService:
             "memory_mode": request.memory_mode,
             "voice_id": request.voice_id,
             "input_type": "realtime_voice",
+            "desktop_control_enabled": request.desktop_control_enabled,
         }
         token = (
             api.AccessToken(agi_settings.livekit_api_key, agi_settings.livekit_api_secret)
@@ -62,6 +64,7 @@ class RealtimeVoiceService:
             "expires_at": int(time.time()) + agi_settings.livekit_session_ttl_seconds,
             "transport": "livekit-webrtc",
             "microphone_active": False,
+            "desktop_control_enabled": request.desktop_control_enabled,
         }
 
 

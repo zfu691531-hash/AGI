@@ -51,6 +51,7 @@ class RealtimeVoiceSessionCreateRequest(BaseModel):
     agent_id: str | None = Field(default=None, max_length=64)
     memory_mode: str = Field(default="auto", pattern="^(auto|quick|deep)$")
     voice_id: str = Field(default="kokoro-qinglan", min_length=1, max_length=80)
+    desktop_control_enabled: bool = False
 
 
 def get_voice_service() -> AGIVoiceService:
@@ -185,6 +186,7 @@ def create_realtime_voice_session(
                 agent_id=req.agent_id,
                 memory_mode=req.memory_mode,
                 voice_id=req.voice_id,
+                desktop_control_enabled=req.desktop_control_enabled,
             )
         )
     }

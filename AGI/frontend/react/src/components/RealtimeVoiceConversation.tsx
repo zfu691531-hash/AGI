@@ -12,7 +12,7 @@ import {
 
 import { createRealtimeVoiceSession } from '../api/client';
 
-type Phase = 'off' | 'connecting' | 'listening' | 'hearing' | 'thinking' | 'speaking' | 'paused' | 'error';
+type Phase = 'off' | 'connecting' | 'listening' | 'hearing' | 'thinking' | 'speaking' | 'approval' | 'paused' | 'error';
 
 const PHASE_LABEL: Record<Phase, string> = {
   off: '实时语音通话',
@@ -21,6 +21,7 @@ const PHASE_LABEL: Record<Phase, string> = {
   hearing: '听到了，请继续说',
   thinking: 'Sophie 正在思考，可随时插话',
   speaking: 'Sophie 正在说话，可直接插话',
+  approval: '电脑操作等待你的确认',
   paused: '语音通话已暂停',
   error: '实时语音暂时不可用',
 };
@@ -65,10 +66,19 @@ export function RealtimeVoiceConversation({
   const [transcript, setTranscript] = useState('');
   const [transport, setTransport] = useState('LiveKit WebRTC · 本机 Runtime');
   const [voiceId, setVoiceId] = useState('kokoro-qinglan');
+  const [desktopControlEnabled, setDesktopControlEnabled] = useState(false);
+  const [desktopRunActive, setDesktopRunActive] = useState(false);
+  const [desktopPendingApproval, setDesktopPendingApproval] = useState(false);
   const roomRef = useRef<Room | null>(null);
   const remoteAudioRef = useRef<HTMLMediaElement[]>([]);
   const activeRef = useRef(false);
   const pausedRef = useRef(false);
+  const desktopPendingApprovalRef = useRef(false);
+
+  const updateDesktopPendingApproval = (pending: boolean) => {
+    desktopPendingApprovalRef.current = pending;
+    setDesktopPendingApproval(pending);
+  };
 
   const detachRemoteAudio = () => {
     remoteAudioRef.current.forEach((element) => element.remove());
@@ -85,6 +95,8 @@ export function RealtimeVoiceConversation({
       await room.disconnect();
     }
     detachRemoteAudio();
+    setDesktopRunActive(false);
+    updateDesktopPendingApproval(false);
     setTranscript('');
     setPhase('off');
     if (notify) onNotice('实时语音通话已结束，麦克风已关闭。');
@@ -111,7 +123,7 @@ export function RealtimeVoiceConversation({
     } else {
       setPhase('speaking');
       if (latest.final) window.setTimeout(() => {
-        if (activeRef.current && !pausedRef.current) setPhase('listening');
+        if (activeRef.current && !pausedRef.current && !desktopPendingApprovalRef.current) setPhase('listening');
       }, 220);
     }
   };
@@ -123,8 +135,33 @@ export function RealtimeVoiceConversation({
       const body = packet.payload || {};
       if (packet.event === 'voice_ready') {
         setTransport(`${String(body.transport || 'livekit-webrtc')} · ${String(body.asr || '本地 ASR')} · ${String(body.tts || '本地音色')}`);
+        if (typeof body.desktop_control_enabled === 'boolean') setDesktopControlEnabled(body.desktop_control_enabled);
         setPhase('listening');
         onNotice('实时通话已连接：直接说话即可，Sophie 回答时可以插话。');
+      } else if (packet.event === 'desktop.intent') {
+        if (typeof body.enabled === 'boolean') setDesktopControlEnabled(body.enabled);
+        if (typeof body.active === 'boolean') setDesktopRunActive(body.active);
+        if (typeof body.pending_approval === 'boolean') updateDesktopPendingApproval(body.pending_approval);
+      } else if (packet.event === 'desktop.run.started') {
+        setDesktopRunActive(true);
+        setPhase('thinking');
+      } else if (packet.event === 'desktop.approval.request') {
+        updateDesktopPendingApproval(true);
+        setPhase('approval');
+        onNotice(`电脑操作等待确认：${String(body.summary || '请核对屏幕上的下一步操作。')}`);
+      } else if (packet.event === 'desktop.approval.responded') {
+        updateDesktopPendingApproval(false);
+        setPhase('thinking');
+      } else if (packet.event === 'desktop.run.completed') {
+        setDesktopRunActive(false);
+        updateDesktopPendingApproval(false);
+        setPhase('listening');
+        onNotice('电脑任务已完成。');
+      } else if (packet.event === 'desktop.run.failed' || packet.event === 'desktop.run.cancelled') {
+        setDesktopRunActive(false);
+        updateDesktopPendingApproval(false);
+        setPhase('listening');
+        onNotice(packet.event.endsWith('cancelled') ? '电脑任务已停止。' : '电脑任务未完成，已安全停止。');
       } else if (packet.event === 'message_start') {
         setPhase('thinking');
       } else if (packet.event === 'content') {
@@ -155,6 +192,7 @@ export function RealtimeVoiceConversation({
         agent_id: agentId || undefined,
         memory_mode: memoryMode,
         voice_id: voiceId,
+        desktop_control_enabled: desktopControlEnabled,
       });
       const room = new Room({ adaptiveStream: true, dynacast: true, disconnectOnPageLeave: true });
       roomRef.current = room;
@@ -216,6 +254,27 @@ export function RealtimeVoiceConversation({
     setPhase('listening');
   };
 
+  const sendDesktopControl = async (action: 'desktop_approve' | 'desktop_deny' | 'desktop_stop') => {
+    const room = roomRef.current;
+    if (!room) return;
+    await room.localParticipant.publishData(
+      new TextEncoder().encode(JSON.stringify({ action })),
+      { reliable: true, topic: 'sophie.control' },
+    );
+  };
+
+  const toggleDesktopControl = async () => {
+    const enabled = !desktopControlEnabled;
+    setDesktopControlEnabled(enabled);
+    const room = roomRef.current;
+    if (room) {
+      await room.localParticipant.publishData(
+        new TextEncoder().encode(JSON.stringify({ action: 'desktop_mode', enabled })),
+        { reliable: true, topic: 'sophie.control' },
+      );
+    }
+  };
+
   useEffect(() => {
     if (active || !roomRef.current) return;
     void stopSession(false).then(() => onNotice('已离开对话，实时语音通话已结束，麦克风已关闭。'));
@@ -234,6 +293,10 @@ export function RealtimeVoiceConversation({
           {NATURAL_VOICES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </label>
+      <label className="realtime-desktop-toggle">
+        <input type="checkbox" checked={desktopControlEnabled} onChange={() => void toggleDesktopControl()} />
+        <span>语音控制电脑<small>普通操作自动执行 · 敏感操作需确认</small></span>
+      </label>
     </div>;
   }
 
@@ -243,10 +306,16 @@ export function RealtimeVoiceConversation({
     </div>
     <div className="realtime-voice-copy">
       <strong>{PHASE_LABEL[phase]}</strong>
-      <span>{transcript || (phase === 'listening' ? '无需按住按钮；停顿后自动回应' : transport)}</span>
+      <span>{transcript || (phase === 'approval' ? '说“确认允许”或“拒绝执行”' : phase === 'listening' ? '无需按住按钮；停顿后自动回应' : transport)}</span>
       <small>{transport}</small>
     </div>
+    {desktopPendingApproval && <div className="realtime-desktop-approval">
+      <button type="button" onClick={() => void sendDesktopControl('desktop_approve')}>允许</button>
+      <button type="button" onClick={() => void sendDesktopControl('desktop_deny')}>拒绝</button>
+    </div>}
+    {desktopRunActive && <button type="button" onClick={() => void sendDesktopControl('desktop_stop')}><Square size={14} />停止电脑</button>}
     {(phase === 'thinking' || phase === 'speaking') && <button type="button" onClick={() => void interrupt()}><Square size={14} />打断</button>}
+    <button type="button" aria-pressed={desktopControlEnabled} onClick={() => void toggleDesktopControl()}>{desktopControlEnabled ? '电脑控制开' : '电脑控制关'}</button>
     <button type="button" onClick={() => void togglePause()}>{phase === 'paused' ? <Mic size={14} /> : <Pause size={14} />}{phase === 'paused' ? '继续' : '暂停'}</button>
     <button type="button" onClick={() => void stopSession()}><MicOff size={14} />结束</button>
   </section>;

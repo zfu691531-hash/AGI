@@ -1,9 +1,33 @@
 """Ports for the linked runtime. Implementations live in compatibility adapters."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Protocol, runtime_checkable
 
-from Sophie.contracts import AgentRuntimeRequest, CapabilityPlan, ContextPack, PromptBundle, ResolvedExecutionPlan, RunEvent, TraceV2
+from Sophie.contracts import (
+    AgentRuntimeRequest,
+    CapabilityPlan,
+    ContextPack,
+    PromptBundle,
+    ResolvedExecutionPlan,
+    RunEvent,
+    RuntimeCapabilities,
+    RuntimeInvocation,
+    TraceV2,
+)
+
+
+@runtime_checkable
+class AgentRuntimePort(Protocol):
+    """Execute a complete turn without exposing a vendor wire protocol."""
+
+    def inspect(self) -> RuntimeCapabilities: ...
+
+    def stream(self, invocation: RuntimeInvocation) -> Iterator[RunEvent]: ...
+
+    def approve(self, run_id: str, approved: bool) -> RunEvent: ...
+
+    def stop(self, run_id: str) -> RunEvent: ...
 
 
 @runtime_checkable

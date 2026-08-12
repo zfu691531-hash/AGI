@@ -20,6 +20,7 @@ from livekit.agents import (
     AutoSubscribe,
     JobContext,
     cli,
+    inference,
     llm,
     stt,
     tokenize,
@@ -35,6 +36,11 @@ from AGI.services.neural_tts_service import neural_tts_service
 from AGI.services.voice_input_service import discover_asr_assets
 from AGI.voice.asr import WhisperCppAsrProvider
 from AGI.voice.contracts import VoiceRuntimeOptions
+from Sophie.voice.desktop_control import (
+    SophieDesktopRuntimeHttpClient,
+    VoiceDesktopController,
+    VoiceDesktopReply,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -101,6 +107,25 @@ class SophieSherpaSTT(stt.STT):
     def __init__(self) -> None:
         super().__init__(capabilities=stt.STTCapabilities(streaming=True, interim_results=True))
         model_dir = Path(agi_settings.voice_streaming_asr_model_path).expanduser()
+        self._endpoint_silence_seconds = min(
+            1.2,
+            max(0.3, float(agi_settings.voice_streaming_endpoint_silence_seconds)),
+        )
+        decoding_method = str(agi_settings.voice_streaming_decoding_method).strip()
+        if decoding_method not in {"greedy_search", "modified_beam_search"}:
+            decoding_method = "modified_beam_search"
+        configured_hotwords = str(agi_settings.voice_streaming_hotwords_path).strip()
+        hotwords_path = (
+            Path(configured_hotwords).expanduser()
+            if configured_hotwords
+            else Path(__file__).with_name("desktop_hotwords.txt")
+        )
+        self._decoding_method = decoding_method
+        self._hotwords_path = (
+            hotwords_path
+            if decoding_method == "modified_beam_search" and hotwords_path.is_file()
+            else None
+        )
 
         def first_model_file(*names: str) -> Path:
             return next((model_dir / name for name in names if (model_dir / name).is_file()), model_dir / names[0])
@@ -129,25 +154,41 @@ class SophieSherpaSTT(stt.STT):
         missing = [str(path) for path in files.values() if not path.is_file()]
         if missing:
             raise RuntimeError(f"sophie_streaming_asr_assets_missing:{','.join(missing)}")
-        self._recognizer = sherpa_onnx.OnlineRecognizer.from_transducer(
+        recognizer_options: dict[str, Any] = {
             **{name: str(path) for name, path in files.items()},
-            num_threads=2,
-            sample_rate=16000,
-            feature_dim=80,
-            decoding_method="greedy_search",
-            enable_endpoint_detection=True,
-            rule1_min_trailing_silence=1.2,
-            rule2_min_trailing_silence=0.9,
-            rule3_min_utterance_length=15.0,
+            "num_threads": 2,
+            "sample_rate": 16000,
+            "feature_dim": 80,
+            "decoding_method": decoding_method,
+            "max_active_paths": 4,
+            "enable_endpoint_detection": True,
+            "rule1_min_trailing_silence": max(
+                0.65, self._endpoint_silence_seconds + 0.2
+            ),
+            "rule2_min_trailing_silence": self._endpoint_silence_seconds,
+            "rule3_min_utterance_length": 15.0,
+        }
+        if self._hotwords_path is not None:
+            recognizer_options.update(
+                hotwords_file=str(self._hotwords_path),
+                hotwords_score=2.0,
+                modeling_unit="cjkchar",
+            )
+        self._recognizer = sherpa_onnx.OnlineRecognizer.from_transducer(
+            **recognizer_options,
         )
 
     @property
     def model(self) -> str:
-        return "streaming-zipformer-multi-zh-hans"
+        return Path(agi_settings.voice_streaming_asr_model_path).expanduser().name
 
     @property
     def provider(self) -> str:
         return "sherpa-onnx-local"
+
+    @property
+    def decoding_method(self) -> str:
+        return self._decoding_method
 
     def stream(
         self,
@@ -160,6 +201,7 @@ class SophieSherpaSTT(stt.STT):
             stt=self,
             recognizer=self._recognizer,
             language=language_code or "zh",
+            endpoint_silence_seconds=self._endpoint_silence_seconds,
             conn_options=conn_options,
         )
 
@@ -197,11 +239,13 @@ class SophieSherpaRecognizeStream(stt.RecognizeStream):
         stt: SophieSherpaSTT,
         recognizer: sherpa_onnx.OnlineRecognizer,
         language: str,
+        endpoint_silence_seconds: float,
         conn_options: APIConnectOptions,
     ) -> None:
         super().__init__(stt=stt, conn_options=conn_options, sample_rate=16000)
         self._recognizer = recognizer
         self._language = language
+        self._endpoint_silence_seconds = endpoint_silence_seconds
 
     def _emit(self, event_type: stt.SpeechEventType, text: str) -> None:
         self._event_ch.send_nowait(
@@ -238,7 +282,10 @@ class SophieSherpaRecognizeStream(stt.RecognizeStream):
             if text and text != last_text:
                 last_text = text
                 self._emit(stt.SpeechEventType.INTERIM_TRANSCRIPT, text)
-            if self._recognizer.is_endpoint(stream) or quiet_duration >= 0.9:
+            if (
+                self._recognizer.is_endpoint(stream)
+                or quiet_duration >= self._endpoint_silence_seconds
+            ):
                 final_text = self._recognizer.get_result(stream).strip() or last_text
                 if final_text:
                     self._emit(stt.SpeechEventType.FINAL_TRANSCRIPT, final_text)
@@ -339,12 +386,13 @@ class SophieRuntimeAgent(Agent):
     def __init__(self, *, ctx: JobContext, metadata: dict[str, Any]) -> None:
         voice_id = str(metadata.get("voice_id") or "kokoro-qinglan")
         self.voice_id = voice_id
+        self.sophie_stt = SophieSherpaSTT()
         super().__init__(
             instructions=(
                 "你是 Sophie 的实时语音入口。所有回答由 Sophie 统一 Runtime 生成。"
                 "适合语音时尽量自然、简洁，但不得改变 Runtime 的工具、记忆和权限决定。"
             ),
-            stt=SophieSherpaSTT(),
+            stt=self.sophie_stt,
             llm=SophieRuntimeLLMMarker(),
             # Chinese replies are deliberately cut into short phrases.  The
             # default adapter waits for roughly 20 characters, which makes a
@@ -364,6 +412,36 @@ class SophieRuntimeAgent(Agent):
         self.metadata = metadata
         self.session_uuid = metadata.get("session_uuid")
         self.active_request_id: str | None = None
+        self.voice_session: AgentSession | None = None
+        desktop_session_id = str(
+            self.session_uuid
+            or getattr(ctx.room, "name", "")
+            or f"voice-{uuid.uuid4().hex}"
+        )
+        self.desktop_controller = VoiceDesktopController(
+            client=SophieDesktopRuntimeHttpClient(agi_settings.voice_runtime_api_url),
+            session_id=desktop_session_id,
+            on_event=self._handle_desktop_event,
+            enabled=bool(metadata.get("desktop_control_enabled")),
+        )
+        self._desktop_progress_tasks: set[asyncio.Task[None]] = set()
+
+    def _schedule_desktop_progress(self) -> None:
+        async def speak_if_still_running() -> None:
+            await asyncio.sleep(1.4)
+            if self.desktop_controller.busy and self.voice_session is not None:
+                self.voice_session.say(
+                    "正在执行。",
+                    allow_interruptions=True,
+                    add_to_chat_ctx=False,
+                )
+
+        task = asyncio.create_task(
+            speak_if_still_running(),
+            name="sophie-desktop-progress-cue",
+        )
+        self._desktop_progress_tasks.add(task)
+        task.add_done_callback(self._desktop_progress_tasks.discard)
 
     async def _publish_runtime_event(self, event: str, payload: dict[str, Any]) -> None:
         packet = json.dumps(
@@ -372,6 +450,81 @@ class SophieRuntimeAgent(Agent):
         await self.ctx.room.local_participant.publish_data(
             packet, reliable=True, topic="sophie.runtime"
         )
+
+    async def _handle_desktop_event(self, event: str, payload: dict[str, Any]) -> None:
+        await self._publish_runtime_event(f"desktop.{event}", payload)
+        session = self.voice_session
+        if session is None:
+            return
+        if event == "approval.request":
+            summary = str(payload.get("summary") or "执行下一步电脑操作")[:300]
+            session.say(
+                f"准备{summary}。请明确说确认允许、拒绝执行，或者点击屏幕上的按钮。",
+                allow_interruptions=True,
+                add_to_chat_ctx=False,
+            )
+        elif event == "run.completed":
+            output = str(payload.get("output") or "电脑任务已经完成。").strip()
+            session.say(
+                output[:600] or "电脑任务已经完成。",
+                allow_interruptions=True,
+                add_to_chat_ctx=False,
+            )
+        elif event == "run.failed":
+            session.say(
+                "电脑任务没有完成。我已停止操作，请查看屏幕状态后再试。",
+                allow_interruptions=True,
+                add_to_chat_ctx=False,
+            )
+        elif event == "run.cancelled":
+            session.say(
+                "电脑任务已停止。",
+                allow_interruptions=True,
+                add_to_chat_ctx=False,
+            )
+
+    async def _publish_desktop_reply(self, reply: VoiceDesktopReply) -> None:
+        await self._publish_runtime_event(
+            "desktop.intent",
+            {
+                "action": reply.action,
+                "enabled": self.desktop_controller.enabled,
+                "active": self.desktop_controller.busy,
+                "pending_approval": self.desktop_controller.pending_approval,
+            },
+        )
+
+    async def handle_desktop_control(self, command: dict[str, Any]) -> None:
+        action = command.get("action")
+        if action == "desktop_approve":
+            reply = await self.desktop_controller.resolve_approval(True)
+        elif action == "desktop_deny":
+            reply = await self.desktop_controller.resolve_approval(False)
+        elif action == "desktop_stop":
+            stopped = await self.desktop_controller.stop()
+            reply = VoiceDesktopReply(
+                True,
+                "stopped" if stopped else "idle",
+                "已请求停止当前电脑任务。" if stopped else "当前没有正在执行的电脑任务。",
+            )
+        elif action == "desktop_mode":
+            reply = await self.desktop_controller.set_enabled(command.get("enabled") is True)
+        else:
+            return
+        await self._publish_desktop_reply(reply)
+        if reply.speech and self.voice_session is not None:
+            self.voice_session.say(
+                reply.speech,
+                allow_interruptions=True,
+                add_to_chat_ctx=False,
+            )
+
+    async def shutdown(self) -> None:
+        for task in tuple(self._desktop_progress_tasks):
+            task.cancel()
+        if self._desktop_progress_tasks:
+            await asyncio.gather(*self._desktop_progress_tasks, return_exceptions=True)
+        await self.desktop_controller.close()
 
     async def llm_node(
         self,
@@ -386,6 +539,15 @@ class SophieRuntimeAgent(Agent):
         )
         text = user_message.text_content.strip() if user_message and user_message.text_content else ""
         if not text:
+            return
+
+        desktop_reply = await self.desktop_controller.handle_utterance(text)
+        if desktop_reply.handled:
+            await self._publish_desktop_reply(desktop_reply)
+            if desktop_reply.action == "started":
+                self._schedule_desktop_progress()
+            if desktop_reply.speech:
+                yield desktop_reply.speech
             return
 
         request_id = f"realtime-{uuid.uuid4().hex}"
@@ -465,11 +627,11 @@ async def entrypoint(ctx: JobContext) -> None:
     session = AgentSession(
         vad=silero.VAD.load(
             min_speech_duration=0.12,
-            min_silence_duration=0.42,
-            prefix_padding_duration=0.35,
+            min_silence_duration=0.3,
+            prefix_padding_duration=0.3,
         ),
-        turn_detection="vad",
-        min_endpointing_delay=0.35,
+        turn_detection=inference.TurnDetector(version="v1-mini"),
+        min_endpointing_delay=0.25,
         max_endpointing_delay=1.2,
         allow_interruptions=True,
         min_interruption_duration=0.12,
@@ -489,7 +651,17 @@ async def entrypoint(ctx: JobContext) -> None:
             asyncio.create_task(session.interrupt(force=True))
             if agent.active_request_id:
                 asyncio.create_task(agent._cancel_runtime(agent.active_request_id))
+            return
+        if command.get("action") in {
+            "desktop_approve",
+            "desktop_deny",
+            "desktop_stop",
+            "desktop_mode",
+        }:
+            asyncio.create_task(agent.handle_desktop_control(command))
 
+    agent.voice_session = session
+    ctx.add_shutdown_callback(agent.shutdown)
     await session.start(agent=agent, room=ctx.room)
     # Load the voice model while the call is being established so the first
     # answer does not pay the multi-second cold-start cost.
@@ -500,7 +672,10 @@ async def entrypoint(ctx: JobContext) -> None:
             "session_uuid": agent.session_uuid,
             "transport": "livekit-webrtc",
             "asr": "sherpa-onnx-streaming",
+            "asr_decoding": agent.sophie_stt.decoding_method,
+            "turn_detection": "livekit-v1-mini-local",
             "tts": "kokoro-mlx-low-latency" if agent.metadata.get("voice_id", "").startswith("kokoro-") else "cosyvoice3-streaming-local",
+            "desktop_control_enabled": agent.desktop_controller.enabled,
         },
     )
 

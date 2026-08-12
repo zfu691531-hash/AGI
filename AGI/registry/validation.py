@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,14 @@ _MCP_TOOL_CATALOG = {
     "sophie-git-readonly": {
         "git_status", "git_log", "git_branches", "git_diff_summary",
     },
+}
+_DESKTOP_SKILL_PLACEHOLDERS = {
+    "desktop_guided": set(),
+    "desktop_browser_search": {"query"},
+    "desktop_wechat_chat": {"contact", "message"},
+    "desktop_netease_play": {"song", "artist"},
+    "desktop_photos": {"query"},
+    "desktop_finder": {"location"},
 }
 
 
@@ -45,6 +54,28 @@ def validate_draft(draft: RegistryComponentDraft, published_lookup: dict[tuple[s
     if draft.component_type in _SUPPORTED_ASSETS and selected_asset not in _SUPPORTED_ASSETS[draft.component_type]:
         return [RegistryValidationError(code="unsupported_asset_ref", message="只能选择 Sophie 已支持的运行资产。")]
     if draft.component_type == "skill":
+        if draft.config.get("kind") == "desktop_automation":
+            implementation = draft.config.get("implementation_ref")
+            allowed_placeholders = _DESKTOP_SKILL_PLACEHOLDERS.get(str(implementation))
+            if allowed_placeholders is None:
+                return [RegistryValidationError(code="unsupported_desktop_skill", message="只能选择 Sophie 已注册的桌面 Skill 实现。")]
+            triggers = draft.config.get("triggers")
+            if not isinstance(triggers, list) or not 1 <= len(triggers) <= 20:
+                return [RegistryValidationError(code="invalid_desktop_skill_triggers", message="桌面 Skill 需要 1 到 20 条触发语句。")]
+            for trigger in triggers:
+                if not isinstance(trigger, str) or not trigger.strip() or len(trigger) > 160:
+                    return [RegistryValidationError(code="invalid_desktop_skill_trigger", message="每条触发语句必须是 160 字以内的文本。")]
+                placeholders = re.findall(r"\{([a-z_][a-z0-9_]*)\}", trigger)
+                if len(placeholders) != len(set(placeholders)) or not set(placeholders).issubset(allowed_placeholders):
+                    return [RegistryValidationError(code="invalid_desktop_skill_placeholder", message="触发语句包含不受支持或重复的参数占位符。")]
+            procedure = draft.config.get("procedure")
+            if not isinstance(procedure, list) or not 1 <= len(procedure) <= 20 or any(
+                not isinstance(step, str) or not step.strip() or len(step) > 500 for step in procedure
+            ):
+                return [RegistryValidationError(code="invalid_desktop_skill_procedure", message="桌面 Skill 需要 1 到 20 条有效操作说明。")]
+            if draft.config.get("confirmation_policy", "sensitive_only") not in {"auto", "sensitive_only", "confirm_all"}:
+                return [RegistryValidationError(code="invalid_confirmation_policy", message="桌面 Skill 确认策略无效。")]
+            return []
         steps = draft.config.get("steps", [])
         if not isinstance(steps, list):
             return [RegistryValidationError(code="invalid_skill_steps", message="Skill 步骤必须是列表。")]

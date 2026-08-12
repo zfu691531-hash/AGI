@@ -100,6 +100,45 @@ class SophieApiTest(unittest.TestCase):
         self.assertFalse(data["status"]["voice_listener"]["active"])
         self.assertIsInstance(data["events"], list)
 
+    def test_hermes_runtime_status_is_disabled_without_configuration(self):
+        with patch("Sophie.api.router.create_hermes_runtime_from_environment", return_value=None):
+            response = self.build_client().get("/sophie/runtime/hermes")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["mode"], "disabled")
+        self.assertFalse(response.json()["data"]["capabilities"]["available"])
+
+    def test_hermes_runtime_status_never_returns_configuration_or_credentials(self):
+        class Runtime:
+            config = type("Config", (), {"mode": "shadow"})()
+
+            @staticmethod
+            def inspect():
+                from Sophie.contracts import RuntimeCapabilities
+
+                return RuntimeCapabilities(
+                    runtime_id="hermes-agent",
+                    available=True,
+                    streaming=True,
+                    cancellation=True,
+                    approval=True,
+                    status="ready",
+                )
+
+            @staticmethod
+            def close():
+                return None
+
+        with patch("Sophie.api.router.create_hermes_runtime_from_environment", return_value=Runtime()):
+            response = self.build_client().get("/sophie/runtime/hermes")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()["data"]
+        self.assertEqual(payload["mode"], "shadow")
+        self.assertEqual(payload["capabilities"]["status"], "ready")
+        self.assertNotIn("api_key", str(payload))
+        self.assertNotIn("base_url", str(payload))
+
 
 if __name__ == "__main__":
     unittest.main()

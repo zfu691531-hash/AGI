@@ -2,6 +2,7 @@
 
 from Sophie.ports.agent_messaging import AgentDirectoryPort, AgentTransportPort
 from Sophie.ports.runtime import (
+    AgentRuntimePort,
     AgentResolverPort,
     CapabilityGatewayPort,
     ContextProviderPort,
@@ -10,6 +11,7 @@ from Sophie.ports.runtime import (
 )
 
 __all__ = [
+    "AgentRuntimePort",
     "AgentDirectoryPort",
     "AgentResolverPort",
     "AgentTransportPort",

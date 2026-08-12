@@ -21,6 +21,10 @@ class AGISettings(BaseEnvSettings):
     memory_embedding_timeout_seconds: float = 120.0
     allowed_origins: str = "http://localhost:3020,http://127.0.0.1:3020"
     dependency_check_timeout_seconds: float = 3.0
+    privacy_model_provider: str = "ollama"
+    privacy_model: str = "qwen3:8b"
+    intent_model_provider: str = "qwen"
+    intent_model: str = "qwen3-max"
     timezone: str = "Asia/Shanghai"
     news_rss_feeds: str = "https://news.google.com/rss?hl=zh-CN&gl=CN&ceid=CN:zh-Hans"
     news_search_rss_url_template: str = "https://news.google.com/rss/search?q={query}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"
@@ -32,6 +36,9 @@ class AGISettings(BaseEnvSettings):
     voice_asr_binary_path: str = ""
     voice_asr_model_path: str = ""
     voice_streaming_asr_model_path: str = "~/.cache/sophie/models/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12"
+    voice_streaming_endpoint_silence_seconds: float = 0.4
+    voice_streaming_decoding_method: str = "modified_beam_search"
+    voice_streaming_hotwords_path: str = ""
     voice_ffmpeg_path: str = "ffmpeg"
     voice_audio_device: str = "0"
     voice_chunk_seconds: int = 3

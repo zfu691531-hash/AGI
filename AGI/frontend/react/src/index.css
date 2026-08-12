@@ -324,6 +324,11 @@ button { cursor: pointer; }
 .realtime-voice-picker { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10px; }
 .realtime-voice-picker select { max-width: 180px; padding: 6px 7px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--canvas); font-size: 10px; }
 .realtime-voice-picker button { padding: 6px 7px; white-space: nowrap; }
+.realtime-desktop-toggle { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: 10px; }
+.realtime-desktop-toggle span { display: grid; gap: 1px; }
+.realtime-desktop-toggle small { color: var(--muted); font-size: 9px; }
+.realtime-desktop-approval { display: flex; gap: 5px; padding: 3px; border: 1px solid color-mix(in srgb,var(--status) 35%,var(--line)); border-radius: 9px; background: color-mix(in srgb,var(--status) 7%,var(--surface)); }
+.realtime-desktop-approval button:first-child { color: var(--status); font-weight: 650; }
 @keyframes voicePulse { 50% { box-shadow: 0 0 0 8px color-mix(in srgb,var(--status) 12%,transparent); transform: scale(1.04); } }
 
 .agent-page {

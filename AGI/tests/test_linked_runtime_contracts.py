@@ -4,7 +4,9 @@ import pytest
 
 from Sophie.contracts import (
     AgentRuntimeRequest, CapabilityPlan, ContextItem, ContextPack,
-    PromptBundle, PromptSegment, ResolvedExecutionPlan, RunEvent, TraceV2, VersionRef,
+    PromptBundle, PromptSegment, ResolvedExecutionPlan, RunEvent,
+    RuntimeCapabilities, RuntimeConversationMessage, RuntimeInvocation,
+    TraceV2, VersionRef,
 )
 
 
@@ -34,3 +36,23 @@ def test_locked_prompt_and_capability_confirmation_contract():
     capability = CapabilityPlan(capability_id="writer", version=VersionRef(component_id="writer", version_id="writer:v1"), operation="write", confirmation_required=True, configuration_digest="a" * 64)
     assert bundle.segments[0].locked is True
     assert capability.confirmation_required is True
+
+
+def test_runtime_invocation_and_capabilities_are_vendor_independent():
+    request = AgentRuntimeRequest(request_id="r", user_id="u", session_id="s", message="next")
+    invocation = RuntimeInvocation(
+        request=request,
+        instructions="safe",
+        conversation_history=(RuntimeConversationMessage(role="assistant", content="prior"),),
+    )
+    capabilities = RuntimeCapabilities(
+        runtime_id="alternate-runtime",
+        available=True,
+        streaming=True,
+        cancellation=True,
+        approval=True,
+        status="ready",
+    )
+
+    assert invocation.conversation_history[0].content == "prior"
+    assert capabilities.runtime_id == "alternate-runtime"

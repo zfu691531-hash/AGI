@@ -43,6 +43,7 @@ describe('RealtimeVoiceConversation', () => {
     api.createRealtimeVoiceSession.mockResolvedValue({
       url: 'ws://127.0.0.1:7880', token: 'token', room_name: 'room', participant_identity: 'user',
       agent_name: 'sophie-realtime-voice', expires_at: 1, transport: 'livekit-webrtc', microphone_active: false,
+      desktop_control_enabled: false,
     });
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
@@ -57,6 +58,7 @@ describe('RealtimeVoiceConversation', () => {
 
     await waitFor(() => expect(api.createRealtimeVoiceSession).toHaveBeenCalledWith({
       session_uuid: 'session-1', agent_id: 'agent-1', memory_mode: 'auto', voice_id: 'kokoro-qinglan',
+      desktop_control_enabled: false,
     }));
     await waitFor(() => expect(livekit.FakeRoom.instance.connect).toHaveBeenCalled());
     expect(livekit.FakeRoom.instance.localParticipant.setMicrophoneEnabled).toHaveBeenCalledWith(true, expect.objectContaining({ echoCancellation: true }));
@@ -94,5 +96,29 @@ describe('RealtimeVoiceConversation', () => {
     await waitFor(() => expect(livekit.FakeRoom.instance.localParticipant.setMicrophoneEnabled).toHaveBeenCalledWith(false));
     expect(livekit.FakeRoom.instance.disconnect).toHaveBeenCalled();
     expect(onNotice).toHaveBeenCalledWith('已离开对话，实时语音通话已结束，麦克风已关闭。');
+  });
+
+  it('opts into supervised desktop control and exposes approval controls', async () => {
+    render(<RealtimeVoiceConversation {...defaultProps} />);
+    fireEvent.click(screen.getByRole('checkbox', { name: /语音控制电脑/ }));
+    fireEvent.click(screen.getByRole('button', { name: /实时语音通话/ }));
+
+    await waitFor(() => expect(api.createRealtimeVoiceSession).toHaveBeenCalledWith(
+      expect.objectContaining({ desktop_control_enabled: true }),
+    ));
+    const approvalPacket = new TextEncoder().encode(JSON.stringify({
+      event: 'desktop.approval.request',
+      payload: { run_id: 'run_voice', summary: '点击计算器按钮' },
+    }));
+    livekit.FakeRoom.instance.emit('dataReceived', approvalPacket, undefined, undefined, 'sophie.runtime');
+
+    expect(await screen.findByText('电脑操作等待你的确认')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '允许' }));
+    expect(livekit.FakeRoom.instance.localParticipant.publishData).toHaveBeenCalledWith(
+      expect.anything(), { reliable: true, topic: 'sophie.control' },
+    );
+    const calls = livekit.FakeRoom.instance.localParticipant.publishData.mock.calls;
+    const bytes = calls[calls.length - 1]?.[0];
+    expect(JSON.parse(new TextDecoder().decode(bytes))).toEqual({ action: 'desktop_approve' });
   });
 });
