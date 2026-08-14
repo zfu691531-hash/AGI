@@ -21,6 +21,13 @@ BACKEND_PORT = 8020
 FRONTEND_PORT = 3020
 LIVEKIT_HEALTH_URL = "http://127.0.0.1:7880/"
 VOICE_AGENT_HEALTH_URL = "http://127.0.0.1:8081/"
+CORE_COMPOSE_SERVICES = {
+    "mysql": "MySQL",
+    "redis": "Redis",
+    "minio": "MinIO",
+    "neo4j": "Neo4j",
+    "milvus-standalone": "Milvus",
+}
 
 
 class StartupError(RuntimeError):
@@ -60,12 +67,14 @@ def _run_command(command: list[str], cwd: Path) -> CompletedProcess:
 
 
 def _get_json(url: str) -> dict:
-    with urllib.request.urlopen(url, timeout=3) as response:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(url, timeout=3) as response:
         return json.load(response)
 
 
 def _get_text(url: str) -> str:
-    with urllib.request.urlopen(url, timeout=3) as response:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(url, timeout=3) as response:
         return response.read().decode("utf-8")
 
 
@@ -160,17 +169,21 @@ class SophieLauncher:
         self._require_success([docker, "info"], "Docker Desktop 尚未运行")
         self._require_success([docker, "compose", "version"], "Docker Compose 不可用")
         self._require_success(
-            self._compose_command(docker, "up", "-d", "mysql"),
-            "MySQL 容器启动失败",
+            self._compose_command(docker, "up", "-d", "mysql", "redis", "minio", "neo4j"),
+            "Sophie 本地数据服务启动失败",
         )
+        for service in ("mysql", "redis", "minio", "neo4j"):
+            self._wait_for_compose_service(service, timeout_seconds=120)
 
-        wait_until_ready(
-            self._mysql_is_healthy,
-            timeout_seconds=60,
-            interval_seconds=1,
-            description="MySQL",
-            sleeper=self.sleep,
+        self._require_success(
+            self._compose_command(docker, "run", "--rm", "minio-init"),
+            "MinIO 本地存储桶初始化失败",
         )
+        self._require_success(
+            self._compose_command(docker, "up", "-d", "milvus-standalone"),
+            "Milvus 容器启动失败",
+        )
+        self._wait_for_compose_service("milvus-standalone", timeout_seconds=180)
 
         self._require_ollama_models()
 
@@ -181,9 +194,15 @@ class SophieLauncher:
         self._require_command("ollama")
         self._require_success([docker, "info"], "Docker Desktop 尚未运行")
         self._require_success([docker, "compose", "version"], "Docker Compose 不可用")
-        if not self._mysql_is_healthy():
+        missing = [
+            CORE_COMPOSE_SERVICES[service]
+            for service in CORE_COMPOSE_SERVICES
+            if not self._compose_service_is_healthy(service)
+        ]
+        if missing:
             raise StartupError(
-                "MySQL 尚未就绪；--check 不会启动容器，请先运行 Sophie 启动器。"
+                f"本地数据服务尚未就绪：{'、'.join(missing)}；"
+                "--check 不会启动容器，请先运行 Sophie 启动器。"
             )
         self._require_ollama_models()
 
@@ -438,6 +457,12 @@ class SophieLauncher:
         }
         for target, (source, fallback) in mappings.items():
             os.environ.setdefault(target, os.environ.get(source, fallback))
+        for key in ("NO_PROXY", "no_proxy"):
+            current = [item.strip() for item in os.environ.get(key, "").split(",") if item.strip()]
+            for loopback in ("127.0.0.1", "localhost", "::1"):
+                if loopback not in current:
+                    current.append(loopback)
+            os.environ[key] = ",".join(current)
 
     def frontend_package_command(self) -> list[str]:
         pnpm = self.which("pnpm")
@@ -464,24 +489,53 @@ class SophieLauncher:
             raise StartupError(f"{message}：{detail}" if detail else message)
         return result
 
-    def _mysql_is_healthy(self) -> bool:
+    def _compose_service_is_healthy(self, service: str) -> bool:
         docker = self._require_command("docker")
         result = self.runner(
-            self._compose_command(docker, "ps", "--format", "json", "mysql"),
+            self._compose_command(docker, "ps", "--format", "json", service),
             self.root,
         )
         if result.returncode != 0:
             return False
         for record in self._parse_compose_records(result.stdout):
-            if record.get("Service") == "mysql":
+            if record.get("Service") == service:
                 return record.get("State") == "running" and record.get("Health") == "healthy"
         return False
 
+    def _mysql_is_healthy(self) -> bool:
+        """Compatibility wrapper for existing callers and tests."""
+        return self._compose_service_is_healthy("mysql")
+
+    def _wait_for_compose_service(self, service: str, timeout_seconds: float) -> None:
+        wait_until_ready(
+            lambda: self._compose_service_is_healthy(service),
+            timeout_seconds=timeout_seconds,
+            interval_seconds=1,
+            description=CORE_COMPOSE_SERVICES[service],
+            sleeper=self.sleep,
+        )
+
     def _require_ollama_models(self) -> None:
+        payload: dict = {}
+
+        def load_models() -> bool:
+            nonlocal payload
+            try:
+                payload = self.get_json(OLLAMA_TAGS_URL)
+                return True
+            except Exception:
+                return False
+
         try:
-            payload = self.get_json(OLLAMA_TAGS_URL)
-        except Exception as exc:
-            raise StartupError("Ollama 尚未运行。请先打开 Ollama App。") from exc
+            wait_until_ready(
+                load_models,
+                timeout_seconds=30,
+                interval_seconds=1,
+                description="Ollama",
+                sleeper=self.sleep,
+            )
+        except StartupError as exc:
+            raise StartupError("Ollama 尚未响应。请确认 Ollama App 已启动。") from exc
         if not ollama_has_model(payload, "qwen3:8b"):
             raise StartupError("缺少本地隐私模型 qwen3:8b。请先运行：ollama pull qwen3:8b")
         if not ollama_has_model(payload, "bge-m3:latest"):
@@ -544,6 +598,7 @@ def run(
     else:
         active_launcher.preflight()
     output("MySQL：就绪")
+    output("Redis / MinIO / Milvus / Neo4j：就绪")
     output("Ollama qwen3:8b 隐私脱敏：就绪")
     output("Ollama bge-m3 知识库向量：就绪")
 

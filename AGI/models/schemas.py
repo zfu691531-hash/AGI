@@ -1,4 +1,5 @@
 from typing import Any, Dict, List, Literal, Optional
+from datetime import datetime
 
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
@@ -66,12 +67,14 @@ class TaskCreateRequest(BaseModel):
     session_uuid: Optional[str] = None
     source_text: Optional[str] = None
     next_step: Optional[str] = Field(None, max_length=500)
+    due_at: Optional[datetime] = None
 
 
 class TaskUpdateRequest(BaseModel):
     status: Literal["pending_confirmation", "in_progress", "scheduled", "completed", "failed", "dismissed"]
     next_step: Optional[str] = Field(None, max_length=500)
     failure_reason: Optional[str] = Field(None, max_length=1000)
+    due_at: Optional[datetime] = None
 
 
 class DatasetImportRequest(BaseModel):

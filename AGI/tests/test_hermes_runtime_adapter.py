@@ -219,6 +219,16 @@ def test_hermes_adapter_maps_sophie_approval_and_stop_to_runs_api():
     ]
     assert approved.data["approved"] is True
     assert stopping.event == "run.stopping"
+    assert adapter._stop_requested.is_set()
+
+
+def test_interrupt_event_stream_closes_owned_loopback_client():
+    adapter = HermesRuntimeAdapter(_config(mode="supervised"))
+
+    adapter.interrupt_event_stream()
+
+    assert adapter._stop_requested.is_set()
+    assert adapter._client.is_closed
 
 
 def test_shadow_mode_fails_closed_when_hermes_has_executable_tools():

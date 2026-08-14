@@ -4,8 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
+import scripts.start_sophie as startup_module
 from scripts.start_sophie import (
     BACKEND_HEALTH_URL,
     SophieLauncher,
@@ -26,6 +27,27 @@ class RecordingRunner:
         if self.responses:
             return self.responses.pop(0)
         return CompletedProcess(command, 0, "", "")
+
+
+def healthy_service(service):
+    return CompletedProcess(
+        ["docker", "compose", "ps", service],
+        0,
+        json.dumps({"Service": service, "State": "running", "Health": "healthy"}),
+        "",
+    )
+
+
+def successful_preflight_responses():
+    return [
+        CompletedProcess(["docker", "info"], 0, "", ""),
+        CompletedProcess(["docker", "compose", "version"], 0, "", ""),
+        CompletedProcess(["docker", "compose", "up"], 0, "", ""),
+        *(healthy_service(service) for service in ("mysql", "redis", "minio", "neo4j")),
+        CompletedProcess(["docker", "compose", "run", "minio-init"], 0, "", ""),
+        CompletedProcess(["docker", "compose", "up", "milvus-standalone"], 0, "", ""),
+        healthy_service("milvus-standalone"),
+    ]
 
 
 class FakeProcess:
@@ -99,7 +121,7 @@ class SophieStartupTest(unittest.TestCase):
         self.assertEqual(launcher.python_executable, primary.resolve() / ".venv/bin/python")
 
     def test_launcher_bridges_sophie_livekit_settings_for_worker_cli(self):
-        keys = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
+        keys = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "NO_PROXY", "no_proxy")
         previous = {key: os.environ.get(key) for key in keys}
         try:
             for key in keys:
@@ -113,6 +135,8 @@ class SophieStartupTest(unittest.TestCase):
                 self.assertEqual(os.environ["LIVEKIT_URL"], "ws://127.0.0.1:7880")
                 self.assertEqual(os.environ["LIVEKIT_API_KEY"], "test-key")
                 self.assertEqual(os.environ["LIVEKIT_API_SECRET"], "test-secret")
+                self.assertIn("127.0.0.1", os.environ["NO_PROXY"])
+                self.assertIn("localhost", os.environ["no_proxy"])
         finally:
             for key, value in previous.items():
                 if value is None:
@@ -126,6 +150,17 @@ class SophieStartupTest(unittest.TestCase):
         self.assertTrue(ollama_has_model(payload, "qwen3:8b"))
         self.assertFalse(ollama_has_model(payload, "qwen3:4b"))
 
+    def test_local_health_requests_bypass_system_proxy(self):
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b"ready"
+        opener = Mock()
+        opener.open.return_value = response
+        with patch.object(startup_module.urllib.request, "build_opener", return_value=opener) as build_opener:
+            self.assertEqual(startup_module._get_text("http://127.0.0.1:8020/health"), "ready")
+
+        proxy_handler = build_opener.call_args.args[0]
+        self.assertEqual(proxy_handler.proxies, {})
+
     def test_wait_until_ready_times_out_with_clear_error(self):
         with self.assertRaisesRegex(StartupError, "MySQL.*10 秒"):
             wait_until_ready(
@@ -136,26 +171,14 @@ class SophieStartupTest(unittest.TestCase):
                 monotonic_values=iter([0, 5, 10]),
             )
 
-    def test_preflight_starts_mysql_before_querying_ollama(self):
+    def test_preflight_starts_core_data_services_before_querying_ollama(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / ".venv/bin").mkdir(parents=True)
             (root / ".venv/bin/python").touch()
             (root / "AGI/frontend/react/node_modules").mkdir(parents=True)
             (root / "docker-compose.yml").touch()
-            runner = RecordingRunner(
-                [
-                    CompletedProcess(["docker", "info"], 0, "", ""),
-                    CompletedProcess(["docker", "compose"], 0, "", ""),
-                    CompletedProcess(["docker", "compose"], 0, "", ""),
-                    CompletedProcess(
-                        ["docker", "compose"],
-                        0,
-                        json.dumps({"Service": "mysql", "State": "running", "Health": "healthy"}),
-                        "",
-                    ),
-                ]
-            )
+            runner = RecordingRunner(successful_preflight_responses())
             events = []
             launcher = SophieLauncher(
                 root=root,
@@ -169,7 +192,10 @@ class SophieStartupTest(unittest.TestCase):
 
         commands = [command for command, _ in runner.commands]
         self.assertIn("up", commands[2])
-        self.assertIn("mysql", commands[2])
+        for service in ("mysql", "redis", "minio", "neo4j"):
+            self.assertIn(service, commands[2])
+        self.assertIn("minio-init", commands[7])
+        self.assertIn("milvus-standalone", commands[8])
         self.assertEqual(events, ["http://127.0.0.1:11434/api/tags"])
 
     def test_preflight_rejects_missing_qwen_model(self):
@@ -179,19 +205,7 @@ class SophieStartupTest(unittest.TestCase):
             (root / ".venv/bin/python").touch()
             (root / "AGI/frontend/react/node_modules").mkdir(parents=True)
             (root / "docker-compose.yml").touch()
-            runner = RecordingRunner(
-                [
-                    CompletedProcess(["docker", "info"], 0, "", ""),
-                    CompletedProcess(["docker", "compose"], 0, "", ""),
-                    CompletedProcess(["docker", "compose"], 0, "", ""),
-                    CompletedProcess(
-                        ["docker", "compose"],
-                        0,
-                        json.dumps({"Service": "mysql", "State": "running", "Health": "healthy"}),
-                        "",
-                    ),
-                ]
-            )
+            runner = RecordingRunner(successful_preflight_responses())
             launcher = SophieLauncher(
                 root=root,
                 runner=runner,
@@ -202,6 +216,19 @@ class SophieStartupTest(unittest.TestCase):
 
             with self.assertRaisesRegex(StartupError, "ollama pull qwen3:8b"):
                 launcher.preflight()
+
+    def test_ollama_readiness_retries_transient_timeout(self):
+        responses = iter([TimeoutError("busy"), {"models": [{"name": "qwen3:8b"}, {"name": "bge-m3:latest"}]}])
+
+        def get_json(_url):
+            result = next(responses)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        launcher = SophieLauncher(get_json=get_json, sleep=lambda _: None)
+
+        launcher._require_ollama_models()
 
     def test_missing_frontend_rejects_missing_node(self):
         def get_text(url):
@@ -227,21 +254,7 @@ class SophieStartupTest(unittest.TestCase):
             (root / ".venv/bin/python").touch()
             (root / "AGI/frontend/react/node_modules").mkdir(parents=True)
             (root / "docker-compose.yml").touch()
-            runner = RecordingRunner(
-                [
-                    CompletedProcess(["docker", "info"], 0, "", ""),
-                    CompletedProcess(["docker", "compose"], 0, "", ""),
-                    CompletedProcess(["docker", "compose"], 0, "", ""),
-                    CompletedProcess(
-                        ["docker", "compose"],
-                        0,
-                        json.dumps(
-                            {"Service": "mysql", "State": "running", "Health": "healthy"}
-                        ),
-                        "",
-                    ),
-                ]
-            )
+            runner = RecordingRunner(successful_preflight_responses())
             launcher = SophieLauncher(
                 root=root,
                 runner=runner,

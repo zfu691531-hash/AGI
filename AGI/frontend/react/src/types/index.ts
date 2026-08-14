@@ -305,9 +305,12 @@ export interface StreamChatRequest {
 
 export interface CapabilityItem {
   enabled: boolean;
+  status?: 'available' | 'degraded' | 'partial' | 'unavailable' | 'disabled' | 'planned';
   reason?: string;
   provider?: string;
   model?: string;
+  missing_dependencies?: string[];
+  [key: string]: unknown;
 }
 
 export interface DocumentCapabilities extends CapabilityItem {
@@ -326,6 +329,7 @@ export interface VoiceCapabilities extends CapabilityItem {
 }
 
 export interface AGICapabilities {
+  dependencies?: Record<string, { ready: boolean; required: boolean }>;
   chat: CapabilityItem;
   desktop: CapabilityItem;
   weather: CapabilityItem;
@@ -334,6 +338,14 @@ export interface AGICapabilities {
   voice: VoiceCapabilities;
   realtime_voice: CapabilityItem;
   documents: DocumentCapabilities;
+  knowledge?: CapabilityItem;
+  memory?: CapabilityItem;
+  agents?: CapabilityItem;
+  datasets?: CapabilityItem;
+  hermes_desktop?: CapabilityItem;
+  automation?: CapabilityItem;
+  credentials?: CapabilityItem;
+  office_connectors?: CapabilityItem;
 }
 
 export interface SophieRuntimeEvent {
@@ -382,6 +394,8 @@ export interface Task {
   session_uuid?: string;
   source_text?: string;
   metadata: { next_step?: string; failure_reason?: string; suggested_by?: 'chat' | 'manual' };
+  due_at?: string | null;
+  triggered_at?: string | null;
   created_at?: string;
 }
 
@@ -467,7 +481,7 @@ export interface ModelProviderSettings {
   api_key_supported: boolean;
   api_key_configured: boolean;
   api_key_hint?: string | null;
-  credential_source: 'project_env' | 'process_environment' | 'not_configured' | 'not_required';
+  credential_source: 'macos_keychain' | 'project_env' | 'process_environment' | 'not_configured' | 'not_required';
   process_managed_fields: Array<'base_url' | 'model' | 'api_key'>;
   storage_location: string;
   effective_scope: string;

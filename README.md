@@ -49,7 +49,7 @@ Windows PowerShell 使用：
 .venv\Scripts\python.exe main.py
 ```
 
-启动器会按顺序检查 Docker、启动并等待 MySQL、检查 Ollama 和 `qwen3:8b`，然后启动或复用 Sophie 后端与前端。前端缺失时，启动器优先使用全局 `pnpm`，否则使用 `corepack pnpm`；已经运行的前端不会因为当前环境找不到 pnpm 而被拒绝。只有全部就绪后才会显示：
+启动器会按顺序检查 Docker，启动并等待 MySQL、Redis、MinIO、Milvus、Neo4j，初始化本地存储桶，检查 Ollama、`qwen3:8b` 和 `bge-m3`，然后启动或复用 LiveKit、实时语音 Agent、Sophie 后端与前端。前端缺失时，启动器优先使用全局 `pnpm`，否则使用 `corepack pnpm`；已经运行的前端不会因为当前环境找不到 pnpm 而被拒绝。只有全部就绪后才会显示：
 
 ```text
 Sophie 页面：http://127.0.0.1:3020
@@ -68,7 +68,7 @@ Sophie 页面：http://127.0.0.1:3020
 3. 在消息框输入“你好”并发送。
 4. 页面应显示一条非空的 Sophie 回复；如果失败，页面应明确显示错误，而不是一直停留在“正在生成”。
 
-按 `Ctrl-C` 会停止本次启动器创建的前后端进程，不会停止启动前已经存在的进程。MySQL 容器会保留以保存本地会话；需要手工停止时运行 `docker compose stop mysql`。
+按 `Ctrl-C` 会停止本次启动器创建的前后端进程，不会停止启动前已经存在的进程。Docker 数据服务会保留以保存本地会话、知识库和记忆；需要手工停止时运行 `docker compose stop mysql redis minio milvus-standalone neo4j etcd`。
 
 启动器只会复用工作目录属于当前 worktree 的 8020/3020 监听进程。如果端口由另一个 worktree 的旧实例占用，启动会明确报错；先停止报错中列出的旧实例后再重试。
 
@@ -97,7 +97,9 @@ ollama list
 终端一：
 
 ```bash
-docker compose up -d mysql
+docker compose up -d mysql redis minio neo4j
+docker compose run --rm minio-init
+docker compose up -d milvus-standalone
 .venv/bin/python -m uvicorn AGI.main:app --host 127.0.0.1 --port 8020
 ```
 

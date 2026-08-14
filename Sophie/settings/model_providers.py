@@ -13,6 +13,15 @@ import httpx
 from dotenv import dotenv_values
 
 from Base.RicUtils.pathUtils import find_project_root
+from Sophie.settings.keychain import (
+    CredentialStore,
+    CredentialStoreError,
+    MacOSKeychainCredentialStore,
+    UnavailableCredentialStore,
+    clear_hydrated_key,
+    mark_hydrated_from_keychain,
+    was_hydrated_from_keychain,
+)
 from Sophie.settings.schemas import (
     ModelProviderId,
     ModelProviderSettings,
@@ -99,12 +108,18 @@ class ProjectEnvFile:
         return {key: value for key, value in dotenv_values(self.path).items() if isinstance(value, str)}
 
     def effective(self, key: str, default: str = "") -> tuple[str, str]:
-        if key in self.process_environment:
+        file_value = self.values().get(key)
+        if key in self.process_environment and self.is_process_managed(key):
             return str(self.process_environment[key]), "process_environment"
-        value = self.values().get(key)
-        if value:
-            return value, "project_env"
+        if file_value:
+            return file_value, "project_env"
         return default, "not_configured"
+
+    def is_process_managed(self, key: str) -> bool:
+        if key not in self.process_environment or was_hydrated_from_keychain(key):
+            return False
+        file_value = self.values().get(key)
+        return file_value is None or str(self.process_environment[key]) != file_value
 
     def update(self, replacements: Mapping[str, str | None]) -> None:
         allowed = {
@@ -157,9 +172,17 @@ class ProjectEnvFile:
 
 
 class ModelProviderSettingsService:
-    def __init__(self, env_file: ProjectEnvFile | None = None, timeout_seconds: float = 8.0):
+    def __init__(
+        self,
+        env_file: ProjectEnvFile | None = None,
+        timeout_seconds: float = 8.0,
+        credential_store: CredentialStore | None = None,
+    ):
         self.env_file = env_file or ProjectEnvFile()
         self.timeout_seconds = timeout_seconds
+        self.credential_store = credential_store or (
+            MacOSKeychainCredentialStore() if env_file is None else UnavailableCredentialStore()
+        )
 
     def list(self) -> list[ModelProviderSettings]:
         return [self.get(provider_id) for provider_id in PROVIDERS]
@@ -183,7 +206,7 @@ class ModelProviderSettingsService:
             )
         base_url, _ = self.env_file.effective(provider.base_url_env or "", provider.default_base_url)
         model, _ = self.env_file.effective(provider.model_env or "", provider.default_model)
-        api_key, source = self.env_file.effective(provider.api_key_env or "")
+        api_key, source = self._effective_api_key(provider)
         process_managed_fields = [
             field
             for field, environment_key in (
@@ -191,7 +214,7 @@ class ModelProviderSettingsService:
                 ("model", provider.model_env),
                 ("api_key", provider.api_key_env),
             )
-            if environment_key in self.env_file.process_environment
+            if environment_key and self.env_file.is_process_managed(environment_key)
         ]
         return ModelProviderSettings(
             id=provider.id,
@@ -205,9 +228,13 @@ class ModelProviderSettingsService:
             api_key_hint=self._masked_hint(api_key) if api_key else None,
             credential_source=source,
             process_managed_fields=process_managed_fields,
-            storage_location="项目根目录 .env（仅本机，文件权限 600）"
-            if source != "process_environment"
-            else "启动 Sophie 的进程环境（页面只读）",
+            storage_location=(
+                "macOS 钥匙串（Sophie 仅在本机运行时读取）"
+                if source == "macos_keychain"
+                else "启动 Sophie 的进程环境（页面只读）"
+                if source == "process_environment"
+                else "项目根目录 .env（兼容旧配置，替换密钥后迁移至钥匙串）"
+            ),
             effective_scope=f"{provider.label} 的新建客户端；后端重启后生效",
             restart_required=restart_required,
         )
@@ -221,7 +248,11 @@ class ModelProviderSettingsService:
         secret = update.api_key.get_secret_value().strip() if update.api_key else ""
         self._validate_secret_action(update.api_key_action, secret, update.api_key is not None)
         managed_keys = (provider.base_url_env, provider.model_env, provider.api_key_env)
-        external = {key for key in managed_keys if key and key in self.env_file.process_environment}
+        external = {
+            key
+            for key in managed_keys
+            if key and self.env_file.is_process_managed(key)
+        }
         requested = {provider.base_url_env, provider.model_env}
         if update.api_key_action != "keep":
             requested.add(provider.api_key_env)
@@ -231,10 +262,28 @@ class ModelProviderSettingsService:
             provider.base_url_env or "": update.base_url.strip(),
             provider.model_env or "": update.model.strip(),
         }
+        credential_key = provider.api_key_env or ""
         if update.api_key_action == "replace":
-            replacements[provider.api_key_env or ""] = secret
+            if self.credential_store.available:
+                try:
+                    self.credential_store.set(provider.id, secret)
+                except CredentialStoreError as exc:
+                    raise ModelProviderConfigurationError("keychain_write_failed") from exc
+                replacements[credential_key] = None
+                self.env_file.process_environment[credential_key] = secret
+                mark_hydrated_from_keychain(credential_key)
+            else:
+                replacements[credential_key] = secret
         elif update.api_key_action == "clear":
-            replacements[provider.api_key_env or ""] = None
+            if self.credential_store.available:
+                try:
+                    self.credential_store.delete(provider.id)
+                except CredentialStoreError as exc:
+                    raise ModelProviderConfigurationError("keychain_delete_failed") from exc
+            replacements[credential_key] = None
+            if was_hydrated_from_keychain(credential_key):
+                self.env_file.process_environment.pop(credential_key, None)
+                clear_hydrated_key(credential_key)
         self.env_file.update(replacements)
         return self.get(provider_id, restart_required=True)
 
@@ -250,7 +299,7 @@ class ModelProviderSettingsService:
             return self._result(provider_id, started, False, "invalid_configuration", "服务地址或模型名称无效。")
 
         if provider.api_key_env:
-            api_key = request.api_key.get_secret_value().strip() if request.api_key else self.env_file.effective(provider.api_key_env)[0]
+            api_key = request.api_key.get_secret_value().strip() if request.api_key else self._effective_api_key(provider)[0]
             if not self._valid_secret(api_key):
                 return self._result(provider_id, started, False, "invalid_configuration", "API 密钥格式无效。")
             if not api_key:
@@ -286,6 +335,25 @@ class ModelProviderSettingsService:
     @staticmethod
     def _masked_hint(secret: str) -> str:
         return "••••••••"
+
+    def _effective_api_key(self, provider: ProviderDefinition) -> tuple[str, str]:
+        environment_key = provider.api_key_env or ""
+        if environment_key in self.env_file.process_environment:
+            if was_hydrated_from_keychain(environment_key):
+                return str(self.env_file.process_environment[environment_key]), "macos_keychain"
+            if self.env_file.is_process_managed(environment_key):
+                return str(self.env_file.process_environment[environment_key]), "process_environment"
+            file_value = self.env_file.values().get(environment_key)
+            if file_value:
+                return file_value, "project_env"
+        if self.credential_store.available:
+            try:
+                secret = self.credential_store.get(provider.id)
+            except CredentialStoreError:
+                secret = None
+            if secret:
+                return secret, "macos_keychain"
+        return self.env_file.effective(environment_key)
 
     @staticmethod
     def _response_includes_model(response: httpx.Response, model: str, provider_id: ModelProviderId) -> bool:

@@ -3,6 +3,10 @@ import queue
 import threading
 from contextlib import asynccontextmanager
 
+from Sophie.settings.keychain import hydrate_provider_credentials
+
+hydrate_provider_credentials()
+
 import Base.Repository  # noqa: F401 - initialize Base auth database before auth router imports
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,6 +20,7 @@ from AGI.registry.runtime import load_current_nonfatal, registry_runtime
 from AGI.registry.service import MySQLRegistryStore, RegistryService
 from AGI.agents.runtime import agent_runtime
 from AGI.agents.service import MySQLAgentStore
+from AGI.services.task_automation import task_automation_worker
 from Base.Api.authApi import register_auth_router
 from Base.Config.logConfig import setup_logging
 from Sophie.api import router as sophie_router
@@ -92,9 +97,11 @@ async def lifespan(app: FastAPI):
 
     _check_milvus_collection(agi_settings.dependency_check_timeout_seconds)
     knowledge_worker.start()
+    task_automation_worker.start()
     try:
         yield
     finally:
+        task_automation_worker.stop()
         knowledge_worker.stop()
 
 

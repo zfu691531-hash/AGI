@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -43,6 +44,34 @@ def test_manual_task_is_scheduled_with_safe_metadata(monkeypatch):
     assert task["metadata"] == {"next_step": "周一查看客户回复", "suggested_by": "manual"}
     assert stored[0].status == "scheduled"
     assert json.loads(stored[0].metadata_json) == task["metadata"]
+
+
+def test_timed_task_is_stored_in_utc_and_exposed_with_timezone(monkeypatch):
+    service, stored = memory_task_store(monkeypatch)
+    due_at = datetime(2026, 8, 14, 9, 30, tzinfo=timezone(timedelta(hours=8)))
+
+    task = service.create_task("local-user", "定时整理日报", due_at=due_at)
+
+    assert stored[0].due_at == datetime(2026, 8, 14, 1, 30)
+    assert task["due_at"] == "2026-08-14T01:30:00Z"
+
+
+def test_due_task_trigger_delegates_to_atomic_model_claim(monkeypatch):
+    observed = {}
+
+    def claim(cls, now, limit=50):
+        observed.update(now=now, limit=limit)
+        return ["task-due"]
+
+    monkeypatch.setattr(AGITask, "claim_due_tasks", classmethod(claim))
+
+    triggered = AGITaskService().trigger_due_tasks(
+        datetime(2026, 8, 14, 9, 30, tzinfo=timezone(timedelta(hours=8))),
+        limit=3,
+    )
+
+    assert triggered == ["task-due"]
+    assert observed == {"now": datetime(2026, 8, 14, 1, 30), "limit": 3}
 
 
 def test_chat_suggestion_requires_confirmation_before_becoming_scheduled(monkeypatch):

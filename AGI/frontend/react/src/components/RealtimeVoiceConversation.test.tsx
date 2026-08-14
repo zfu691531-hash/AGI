@@ -62,13 +62,18 @@ describe('RealtimeVoiceConversation', () => {
     }));
     await waitFor(() => expect(livekit.FakeRoom.instance.connect).toHaveBeenCalled());
     expect(livekit.FakeRoom.instance.localParticipant.setMicrophoneEnabled).toHaveBeenCalledWith(true, expect.objectContaining({ echoCancellation: true }));
-    expect(screen.getByText('正在听，你可以直接说话')).toBeInTheDocument();
+    expect(screen.getByText('正在建立本机加密通话')).toBeInTheDocument();
+    const readyPacket = new TextEncoder().encode(JSON.stringify({ event: 'voice_ready', payload: {} }));
+    livekit.FakeRoom.instance.emit('dataReceived', readyPacket, undefined, undefined, 'sophie.runtime');
+    expect(await screen.findByText('正在听，你可以直接说话')).toBeInTheDocument();
   });
 
   it('shows live transcripts, sends interrupt control, and refreshes the persisted Runtime session', async () => {
     const onSessionCommitted = vi.fn();
     render(<RealtimeVoiceConversation {...defaultProps} onSessionCommitted={onSessionCommitted} />);
     fireEvent.click(screen.getByRole('button', { name: /实时语音通话/ }));
+    await waitFor(() => expect(livekit.FakeRoom.instance.connect).toHaveBeenCalled());
+    livekit.FakeRoom.instance.emit('dataReceived', new TextEncoder().encode(JSON.stringify({ event: 'voice_ready', payload: {} })), undefined, undefined, 'sophie.runtime');
     await screen.findByText('正在听，你可以直接说话');
 
     livekit.FakeRoom.instance.emit('transcriptionReceived', [{ text: '正在回答你', final: false }], { isLocal: false });
@@ -78,7 +83,9 @@ describe('RealtimeVoiceConversation', () => {
       expect.anything(), { reliable: true, topic: 'sophie.control' },
     );
 
-    const packet = new TextEncoder().encode(JSON.stringify({ event: 'message_end', payload: { session_uuid: 'voice-session' } }));
+    const startPacket = new TextEncoder().encode(JSON.stringify({ event: 'message_start', payload: { session_uuid: 'voice-session' } }));
+    livekit.FakeRoom.instance.emit('dataReceived', startPacket, undefined, undefined, 'sophie.runtime');
+    const packet = new TextEncoder().encode(JSON.stringify({ event: 'message_end', payload: {} }));
     livekit.FakeRoom.instance.emit('dataReceived', packet, undefined, undefined, 'sophie.runtime');
     expect(onSessionCommitted).toHaveBeenCalledWith('voice-session');
   });
@@ -89,6 +96,8 @@ describe('RealtimeVoiceConversation', () => {
       <RealtimeVoiceConversation {...defaultProps} active onNotice={onNotice} />,
     );
     fireEvent.click(screen.getByRole('button', { name: /实时语音通话/ }));
+    await waitFor(() => expect(livekit.FakeRoom.instance.connect).toHaveBeenCalled());
+    livekit.FakeRoom.instance.emit('dataReceived', new TextEncoder().encode(JSON.stringify({ event: 'voice_ready', payload: {} })), undefined, undefined, 'sophie.runtime');
     await screen.findByText('正在听，你可以直接说话');
 
     rerender(<RealtimeVoiceConversation {...defaultProps} active={false} onNotice={onNotice} />);

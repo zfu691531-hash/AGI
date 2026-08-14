@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -28,6 +29,8 @@ from Sophie.runtime.hermes import (
 
 
 router = APIRouter(prefix="/runtime/hermes", tags=["Sophie Hermes Runtime"])
+_active_runs: dict[str, HermesRuntimeAdapter] = {}
+_active_runs_lock = threading.RLock()
 
 DESKTOP_SAFETY_INSTRUCTIONS = """
 You are operating a user's desktop through Sophie in supervised mode.
@@ -203,8 +206,13 @@ def create_run(request: HermesRunRequest, user_id: str = Depends(get_sophie_loca
 
     def generate():
         trajectory: list[dict[str, object]] = []
+        active_run_id: str | None = None
         try:
             for event in runtime.stream(invocation):
+                if event.event == "run.started" and isinstance(event.data.get("run_id"), str):
+                    active_run_id = str(event.data["run_id"])
+                    with _active_runs_lock:
+                        _active_runs[active_run_id] = runtime
                 if event.event == "tool.started" and event.data.get("desktop_action"):
                     trajectory.append(event.data)
                 if event.event == "run.completed" and desktop_snapshot is not None:
@@ -233,6 +241,10 @@ def create_run(request: HermesRunRequest, user_id: str = Depends(get_sophie_loca
                 )
             )
         finally:
+            if active_run_id:
+                with _active_runs_lock:
+                    if _active_runs.get(active_run_id) is runtime:
+                        _active_runs.pop(active_run_id, None)
             runtime.close()
 
     return StreamingResponse(
@@ -263,12 +275,18 @@ def resolve_approval(
 @router.post("/runs/{run_id}/stop")
 def stop_run(run_id: str, user_id: str = Depends(get_sophie_local_user_id)):
     del user_id
-    runtime = _runtime_or_503()
+    with _active_runs_lock:
+        runtime = _active_runs.get(run_id)
+    active = runtime is not None
+    runtime = runtime or _runtime_or_503()
     _require_rollout_mode(runtime, allow_shadow=True)
     try:
         event = runtime.stop(run_id)
+        if active:
+            runtime.interrupt_event_stream()
         return {"data": event.model_dump(mode="json", exclude={"contract_version"})}
     except HermesRuntimeError as exc:
         raise HTTPException(status_code=409, detail=exc.code) from exc
     finally:
-        runtime.close()
+        if not active:
+            runtime.close()

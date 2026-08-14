@@ -30,11 +30,42 @@ class CapabilityServiceTest(unittest.TestCase):
     def test_realtime_voice_reports_assets_independently_from_recording_asr(self):
         with patch("AGI.services.capability_service._module_available", return_value=True), patch(
             "AGI.services.capability_service._streaming_asr_assets_ready", return_value=True
-        ), patch("AGI.services.capability_service.Path.is_file", return_value=True):
+        ), patch("AGI.services.capability_service.Path.is_file", return_value=True), patch(
+            "AGI.services.capability_service._tcp_ready", return_value=True
+        ):
             data = build_capabilities()
 
         self.assertTrue(data["realtime_voice"]["enabled"])
         self.assertEqual(data["realtime_voice"]["provider"], "livekit/sherpa-onnx/kokoro")
+
+    def test_reports_real_runtime_dependencies_and_partial_features(self):
+        readiness = {
+            name: {"ready": True, "required": name != "livekit"}
+            for name in ("mysql", "redis", "minio", "milvus", "neo4j", "ollama", "livekit")
+        }
+        with patch("AGI.services.capability_service.build_runtime_dependencies", return_value=readiness):
+            data = build_capabilities()
+
+        self.assertTrue(data["knowledge"]["enabled"])
+        self.assertTrue(data["memory"]["enabled"])
+        self.assertEqual(data["datasets"]["status"], "partial")
+        self.assertFalse(data["datasets"]["execution_ready"])
+        self.assertEqual(data["automation"]["status"], "partial")
+        self.assertTrue(data["automation"]["time_trigger_ready"])
+        self.assertFalse(data["automation"]["event_trigger_ready"])
+        self.assertIn("dependencies", data)
+
+    def test_missing_vector_runtime_is_explained_without_hiding_other_features(self):
+        readiness = {
+            name: {"ready": name != "milvus", "required": name != "livekit"}
+            for name in ("mysql", "redis", "minio", "milvus", "neo4j", "ollama", "livekit")
+        }
+        with patch("AGI.services.capability_service.build_runtime_dependencies", return_value=readiness):
+            data = build_capabilities()
+
+        self.assertFalse(data["knowledge"]["enabled"])
+        self.assertEqual(data["knowledge"]["missing_dependencies"], ["milvus"])
+        self.assertTrue(data["agents"]["enabled"])
 
 
 if __name__ == "__main__":

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
+import threading
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
@@ -108,6 +110,7 @@ class HermesRuntimeAdapter:
             follow_redirects=False,
             trust_env=False,
         )
+        self._stop_requested = threading.Event()
 
     def close(self) -> None:
         if self._owns_client:
@@ -187,30 +190,81 @@ class HermesRuntimeAdapter:
             },
         )
 
+        # httpx cannot reliably interrupt a blocking socket read by closing the
+        # client from another request thread. Keep that read in a daemon worker
+        # and let the Sophie-facing generator poll the cancellation flag. This
+        # makes the stop endpoint responsive even when Hermes emits no more SSE.
+        stream_items: queue.Queue[tuple[str, object]] = queue.Queue()
+
+        def read_upstream_events() -> None:
+            try:
+                with connect_sse(
+                    self._client,
+                    "GET",
+                    f"/v1/runs/{run_id}/events",
+                    headers=self._headers(),
+                ) as event_source:
+                    event_source.response.raise_for_status()
+                    for server_event in event_source.iter_sse():
+                        stream_items.put(("event", server_event))
+            except (httpx.HTTPError, RuntimeError) as exc:
+                stream_items.put(("error", exc))
+            finally:
+                stream_items.put(("done", None))
+
+        threading.Thread(
+            target=read_upstream_events,
+            name=f"hermes-events-{run_id}",
+            daemon=True,
+        ).start()
+
         terminal_seen = False
-        try:
-            with connect_sse(
-                self._client,
-                "GET",
-                f"/v1/runs/{run_id}/events",
-                headers=self._headers(),
-            ) as event_source:
-                event_source.response.raise_for_status()
-                for server_event in event_source.iter_sse():
-                    if not server_event.data:
-                        continue
-                    event = self._decode_event(server_event.data, run_id, request.request_id)
-                    if event is None:
-                        continue
-                    terminal_seen = terminal_seen or event.event in _TERMINAL_EVENTS
-                    yield event
-        except httpx.HTTPError as exc:
-            raise HermesRuntimeError(
-                "hermes_event_stream_failed",
-                status_code=getattr(exc.response, "status_code", None),
-            ) from exc
+        while True:
+            if self._stop_requested.is_set():
+                yield RunEvent(
+                    event="run.cancelled",
+                    data={
+                        "run_id": run_id,
+                        "request_id": request.request_id,
+                        "runtime": self.runtime_id,
+                    },
+                )
+                return
+            try:
+                item_type, item = stream_items.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if item_type == "done":
+                break
+            if item_type == "error":
+                exc = item
+                if self._stop_requested.is_set():
+                    continue
+                raise HermesRuntimeError(
+                    "hermes_event_stream_failed",
+                    status_code=getattr(getattr(exc, "response", None), "status_code", None),
+                ) from exc
+            if item_type != "event" or not getattr(item, "data", None):
+                continue
+            event = self._decode_event(item.data, run_id, request.request_id)
+            if event is None:
+                continue
+            terminal_seen = terminal_seen or event.event in _TERMINAL_EVENTS
+            yield event
+            if terminal_seen:
+                return
 
         if not terminal_seen:
+            if self._stop_requested.is_set():
+                yield RunEvent(
+                    event="run.cancelled",
+                    data={
+                        "run_id": run_id,
+                        "request_id": request.request_id,
+                        "runtime": self.runtime_id,
+                    },
+                )
+                return
             try:
                 status = self._request("GET", f"/v1/runs/{run_id}").json()
             except (TypeError, ValueError) as exc:
@@ -236,10 +290,17 @@ class HermesRuntimeAdapter:
         self._require_enabled()
         self._validate_run_id(run_id)
         self._request("POST", f"/v1/runs/{run_id}/stop")
+        self._stop_requested.set()
         return RunEvent(
             event="run.stopping",
             data={"run_id": run_id, "runtime": self.runtime_id},
         )
+
+    def interrupt_event_stream(self) -> None:
+        """Unblock a local SSE reader after the upstream stop is accepted."""
+        self._stop_requested.set()
+        if self._owns_client:
+            self._client.close()
 
     def _request(self, method: str, path: str, **kwargs) -> httpx.Response:
         try:

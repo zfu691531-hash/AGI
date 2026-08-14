@@ -8,6 +8,7 @@ from AGI.services.agent_runtime import ResolvedAgent
 from AGI.services.chat_service import AGIChatService
 from Sophie.desktop.contracts import ProcessingRoute
 from Sophie.desktop.router import SophieRequestRouter
+from Sophie.knowledge.schemas import RetrievalResult
 
 
 class ChatProviderSelectionTest(unittest.TestCase):
@@ -53,6 +54,41 @@ class ChatProviderSelectionTest(unittest.TestCase):
 
         self.assertEqual(primary[0], "qwen")
         self.assertIsNone(fallback)
+
+    def test_ordinary_realtime_voice_uses_configured_low_latency_model(self):
+        service = AGIChatService.__new__(AGIChatService)
+        decision = SophieRequestRouter().route("陪我聊两句")
+        request = ChatRequest(message="陪我聊两句", input_type="realtime_voice")
+
+        with patch(
+            "AGI.services.chat_service.create_chat_provider",
+            side_effect=lambda name, model=None: (name, model),
+        ), patch("AGI.services.chat_service.agi_settings.realtime_voice_llm_model", "qwen-plus"):
+            primary, fallback = service._providers_for_request(decision, request)
+
+        self.assertEqual(primary, ("qwen", "qwen-plus"))
+        self.assertEqual(fallback, ("deepseek", None))
+
+    def test_ordinary_realtime_voice_uses_short_conversational_generation_options(self):
+        decision = SophieRequestRouter().route("陪我聊两句")
+        request = ChatRequest(message="陪我聊两句", input_type="realtime_voice")
+
+        options = AGIChatService._provider_options(decision, request)
+
+        self.assertEqual(options["temperature"], 0.45)
+        self.assertEqual(options["max_tokens"], 220)
+
+    def test_voice_answer_removes_unbacked_citations_and_paragraph_breaks(self):
+        request = ChatRequest(message="怎么休息", input_type="realtime_voice")
+        knowledge = RetrievalResult(query=request.message, citations=())
+
+        answer = AGIChatService._sanitize_realtime_voice_answer(
+            "先停一下[ K1 ]。\n\n再慢慢恢复[2]。",
+            request,
+            knowledge,
+        )
+
+        self.assertEqual(answer, "先停一下。再慢慢恢复。")
 
     def test_capability_planner_uses_cloud_primary_provider(self):
         service = AGIChatService.__new__(AGIChatService)

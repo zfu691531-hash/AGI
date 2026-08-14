@@ -240,6 +240,7 @@ def create_task(req: TaskCreateRequest, user_id: str = Depends(get_sophie_local_
             session_uuid=req.session_uuid,
             source_text=req.source_text,
             next_step=req.next_step,
+            due_at=req.due_at,
         )
     }
 
@@ -263,6 +264,7 @@ def update_task(task_uuid: str, req: TaskUpdateRequest, user_id: str = Depends(g
             status=req.status,
             next_step=req.next_step,
             failure_reason=req.failure_reason,
+            due_at=req.due_at,
         )
     except TaskTransitionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

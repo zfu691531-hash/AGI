@@ -59,6 +59,15 @@ describe('SettingsWorkbench', () => {
     });
     api.listModelProviders.mockResolvedValue([qwenProvider]);
     api.getCapabilities.mockResolvedValue({
+      chat: { enabled: true, status: 'available', provider: 'qwen/ollama' },
+      agents: { enabled: true, status: 'available', provider: 'registry/mysql' },
+      knowledge: { enabled: true, status: 'available', provider: 'milvus/ollama' },
+      memory: { enabled: true, status: 'available', provider: 'redis/milvus/neo4j' },
+      datasets: { enabled: true, status: 'partial', provider: 'mysql/minio', reason: '训练执行器尚未接入。' },
+      hermes_desktop: { enabled: false, status: 'disabled', provider: 'hermes-agent/cua', reason: 'Hermes 已关闭。' },
+      automation: { enabled: true, status: 'partial', provider: 'mysql/task-scheduler', reason: '定时任务已接入；事件触发尚未接入。' },
+      credentials: { enabled: true, status: 'partial', provider: 'macos-keychain', reason: '模型密钥已接入 Keychain。' },
+      office_connectors: { enabled: false, status: 'planned', provider: 'none', reason: '办公连接尚未接入。' },
       voice: { enabled: true, provider: 'macos' },
       realtime_voice: { enabled: false, reason: '需要 LiveKit。' },
       drawing: { enabled: false, reason: '未启用。' },
@@ -72,6 +81,18 @@ describe('SettingsWorkbench', () => {
       events: [],
     });
     registryApi.listRegistryComponents.mockResolvedValue([]);
+  });
+
+  it('shows runtime readiness separately from planned capabilities', async () => {
+    render(<SettingsWorkbench onNavigate={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /运行与诊断/ }));
+
+    expect(await screen.findByText('核心能力自检')).toBeInTheDocument();
+    expect(screen.getByText('知识库')).toBeInTheDocument();
+    expect(screen.getByText('训练执行器尚未接入。')).toBeInTheDocument();
+    expect(screen.getByText('定时任务已接入；事件触发尚未接入。')).toBeInTheDocument();
+    expect(screen.getByText('模型密钥已接入 Keychain。')).toBeInTheDocument();
   });
 
   it('shows masked credential state and only reveals the newly typed value', async () => {

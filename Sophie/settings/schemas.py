@@ -37,7 +37,7 @@ class SophieSettingsUpdate(BaseModel):
 
 
 ModelProviderId = Literal["qwen", "deepseek", "ollama"]
-CredentialSource = Literal["project_env", "process_environment", "not_configured", "not_required"]
+CredentialSource = Literal["macos_keychain", "project_env", "process_environment", "not_configured", "not_required"]
 
 
 class ModelProviderSettings(BaseModel):

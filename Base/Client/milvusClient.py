@@ -50,12 +50,14 @@ class MilvusClientSingleton:
             token = None
 
         db_name = milvus_settings.database or "default"
+        timeout = milvus_settings.timeout or 10
 
         try:
             self._client = MilvusClient(
                 uri=uri,
                 token=token,
-                db_name=db_name  # 自动切换到指定数据库
+                db_name=db_name,
+                timeout=timeout,
             )
             logger.info(f"✅ MilvusClient 成功连接 | URI: {uri} | DB: {db_name}")
         except Exception as e:
@@ -466,7 +468,6 @@ if __name__ == "__main__":
 
     except Exception as e:
         print(f"测试失败: {e}")
-
 
 
 

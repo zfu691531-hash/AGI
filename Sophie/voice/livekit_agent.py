@@ -3,11 +3,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import re
 import tempfile
+import time
 import uuid
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, MutableMapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import aiohttp
 import numpy as np
@@ -44,6 +48,82 @@ from Sophie.voice.desktop_control import (
 
 
 logger = logging.getLogger(__name__)
+
+_ASR_FINAL_PADDING_SECONDS = 0.5
+_CJK_TRANSCRIPT_GAP = re.compile(r"(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])")
+_VOICE_CITATION_TOKEN = re.compile(r"^\[\s*K?\d+\s*\]$", re.IGNORECASE)
+
+_PROXY_ENVIRONMENT_KEYS = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+)
+
+
+def disable_loopback_livekit_proxies(
+    environment: MutableMapping[str, str] | None = None,
+    livekit_url: str | None = None,
+) -> bool:
+    """Keep LiveKit's native job subprocesses off system HTTP proxies."""
+    values = environment if environment is not None else os.environ
+    target = livekit_url or values.get("LIVEKIT_URL") or values.get("AGI_LIVEKIT_URL", "")
+    parsed = urlparse(target)
+    if parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+        return False
+    for key in _PROXY_ENVIRONMENT_KEYS:
+        values.pop(key, None)
+    return True
+
+
+def normalize_realtime_transcript(text: str) -> str:
+    """Remove ASR segment gaps inside Chinese while preserving real word gaps."""
+    return _CJK_TRANSCRIPT_GAP.sub("", " ".join(text.split())).strip()
+
+
+class RealtimeSpeechTextFilter:
+    """Remove display-only citation labels safely across streamed chunks."""
+
+    def __init__(self) -> None:
+        self._bracket_buffer = ""
+        self._pending_whitespace = ""
+
+    def feed(self, text: str) -> str:
+        output: list[str] = []
+        for char in text:
+            if self._bracket_buffer:
+                self._bracket_buffer += char
+                if char == "]":
+                    if _VOICE_CITATION_TOKEN.fullmatch(self._bracket_buffer):
+                        self._pending_whitespace = ""
+                    else:
+                        output.append(self._pending_whitespace)
+                        output.append(self._bracket_buffer)
+                        self._pending_whitespace = ""
+                    self._bracket_buffer = ""
+                elif len(self._bracket_buffer) > 32:
+                    output.append(self._pending_whitespace)
+                    output.append(self._bracket_buffer)
+                    self._pending_whitespace = ""
+                    self._bracket_buffer = ""
+                continue
+            if char == "[":
+                self._bracket_buffer = char
+            elif char.isspace():
+                self._pending_whitespace = " "
+            else:
+                output.append(self._pending_whitespace)
+                self._pending_whitespace = ""
+                output.append(char)
+        return "".join(output)
+
+    def flush(self) -> str:
+        remainder = self._pending_whitespace + self._bracket_buffer
+        self._pending_whitespace = ""
+        self._bracket_buffer = ""
+        return remainder
 
 
 class SophieRuntimeLLMMarker(llm.LLM):
@@ -109,7 +189,7 @@ class SophieSherpaSTT(stt.STT):
         model_dir = Path(agi_settings.voice_streaming_asr_model_path).expanduser()
         self._endpoint_silence_seconds = min(
             1.2,
-            max(0.3, float(agi_settings.voice_streaming_endpoint_silence_seconds)),
+            max(0.6, float(agi_settings.voice_streaming_endpoint_silence_seconds)),
         )
         decoding_method = str(agi_settings.voice_streaming_decoding_method).strip()
         if decoding_method not in {"greedy_search", "modified_beam_search"}:
@@ -247,6 +327,44 @@ class SophieSherpaRecognizeStream(stt.RecognizeStream):
         self._language = language
         self._endpoint_silence_seconds = endpoint_silence_seconds
 
+    @staticmethod
+    def _merge_transcript(committed: str, current: str) -> str:
+        """Join recognizer segments without losing or duplicating overlap."""
+        committed = committed.strip()
+        current = current.strip()
+        if not committed:
+            return current
+        if not current or committed.endswith(current):
+            return committed
+        if current.startswith(committed):
+            return current
+        overlap = 0
+        for size in range(min(len(committed), len(current)), 0, -1):
+            if committed.endswith(current[:size]):
+                overlap = size
+                break
+        remainder = current[overlap:]
+        if not remainder:
+            return committed
+        separator = " " if committed[-1].isascii() and remainder[0].isascii() else ""
+        return f"{committed}{separator}{remainder}"
+
+    def _decode_ready(self, stream: Any) -> None:
+        while self._recognizer.is_ready(stream):
+            self._recognizer.decode_stream(stream)
+
+    def _finish_stream(self, stream: Any) -> str:
+        # Sherpa needs a short zero tail to decode the final Chinese character.
+        # This is computed immediately and does not add wall-clock silence.
+        stream.accept_waveform(
+            16000,
+            np.zeros(int(16000 * _ASR_FINAL_PADDING_SECONDS), dtype=np.float32),
+        )
+        self._decode_ready(stream)
+        stream.input_finished()
+        self._decode_ready(stream)
+        return self._recognizer.get_result(stream).strip()
+
     def _emit(self, event_type: stt.SpeechEventType, text: str) -> None:
         self._event_ch.send_nowait(
             stt.SpeechEvent(
@@ -257,39 +375,55 @@ class SophieSherpaRecognizeStream(stt.RecognizeStream):
 
     async def _run(self) -> None:
         stream = self._recognizer.create_stream()
+        committed_text = ""
         last_text = ""
         quiet_duration = 0.0
         async for item in self._input_ch:
             if isinstance(item, stt.RecognizeStream._FlushSentinel):
-                stream.input_finished()
-                while self._recognizer.is_ready(stream):
-                    self._recognizer.decode_stream(stream)
-                final_text = self._recognizer.get_result(stream).strip() or last_text
+                current_text = self._finish_stream(stream) or last_text
+                final_text = self._merge_transcript(committed_text, current_text)
                 if final_text:
                     self._emit(stt.SpeechEventType.FINAL_TRANSCRIPT, final_text)
                 stream = self._recognizer.create_stream()
+                committed_text = ""
                 last_text = ""
                 quiet_duration = 0.0
                 continue
 
             samples = np.frombuffer(item.data, dtype=np.int16).astype(np.float32) / 32768.0
             rms = float(np.sqrt(np.mean(np.square(samples)))) if samples.size else 0.0
-            quiet_duration = quiet_duration + item.duration if last_text and rms < 0.012 else 0.0
+            has_transcript = bool(committed_text or last_text)
+            quiet_duration = (
+                quiet_duration + item.duration
+                if has_transcript and rms < 0.012
+                else 0.0
+            )
             stream.accept_waveform(16000, samples)
-            while self._recognizer.is_ready(stream):
-                self._recognizer.decode_stream(stream)
+            self._decode_ready(stream)
             text = self._recognizer.get_result(stream).strip()
             if text and text != last_text:
                 last_text = text
-                self._emit(stt.SpeechEventType.INTERIM_TRANSCRIPT, text)
-            if (
-                self._recognizer.is_endpoint(stream)
-                or quiet_duration >= self._endpoint_silence_seconds
-            ):
-                final_text = self._recognizer.get_result(stream).strip() or last_text
+                self._emit(
+                    stt.SpeechEventType.INTERIM_TRANSCRIPT,
+                    self._merge_transcript(committed_text, text),
+                )
+            if self._recognizer.is_endpoint(stream):
+                # An internal ASR endpoint is only a decoding boundary.  It is
+                # not necessarily the end of the user's conversational turn.
+                # Keep accumulating until LiveKit's VAD/turn detector flushes.
+                committed_text = self._merge_transcript(
+                    committed_text,
+                    self._recognizer.get_result(stream).strip() or last_text,
+                )
+                stream = self._recognizer.create_stream()
+                last_text = ""
+            if (committed_text or last_text) and quiet_duration >= self._endpoint_silence_seconds:
+                current_text = self._finish_stream(stream) or last_text
+                final_text = self._merge_transcript(committed_text, current_text)
                 if final_text:
                     self._emit(stt.SpeechEventType.FINAL_TRANSCRIPT, final_text)
                 stream = self._recognizer.create_stream()
+                committed_text = ""
                 last_text = ""
                 quiet_duration = 0.0
 
@@ -402,8 +536,8 @@ class SophieRuntimeAgent(Agent):
                 tts=SophieNeuralTTS(voice_id),
                 sentence_tokenizer=tokenize.basic.SentenceTokenizer(
                     language="chinese",
-                    min_sentence_len=4,
-                    stream_context_len=2,
+                    min_sentence_len=6,
+                    stream_context_len=4,
                     retain_format=True,
                 ),
             ),
@@ -537,7 +671,9 @@ class SophieRuntimeAgent(Agent):
         user_message = next(
             (item for item in reversed(messages) if item.role == "user"), None
         )
-        text = user_message.text_content.strip() if user_message and user_message.text_content else ""
+        text = normalize_realtime_transcript(
+            user_message.text_content if user_message and user_message.text_content else ""
+        )
         if not text:
             return
 
@@ -565,35 +701,68 @@ class SophieRuntimeAgent(Agent):
 
         completed = False
         streamed_content = False
-        buffer = ""
+        speech_filter = RealtimeSpeechTextFilter()
         timeout = aiohttp.ClientTimeout(total=None, connect=10, sock_read=180)
+        request_started = time.perf_counter()
+        first_content_at: float | None = None
         try:
             async with aiohttp.ClientSession(timeout=timeout) as client:
-                async with client.post(
-                    f"{agi_settings.voice_runtime_api_url}/agi/chat/stream", json=body
-                ) as response:
-                    response.raise_for_status()
-                    async for raw in response.content.iter_any():
-                        buffer += raw.decode("utf-8")
-                        while "\n\n" in buffer:
-                            frame, buffer = buffer.split("\n\n", 1)
-                            parsed = _parse_sse_frame(frame)
-                            if not parsed:
-                                continue
-                            event, payload = parsed
-                            if payload.get("session_uuid"):
-                                self.session_uuid = payload["session_uuid"]
-                            await self._publish_runtime_event(event, payload)
-                            if event == "content" and payload.get("content"):
-                                streamed_content = True
-                                yield str(payload["content"])
-                            elif event == "message_end":
-                                completed = True
-                                if payload.get("answer") and not streamed_content:
-                                    # Direct responses often arrive only at message_end.
-                                    yield str(payload["answer"])
-                            elif event == "error":
-                                raise RuntimeError(payload.get("message") or "sophie_runtime_error")
+                for attempt in range(2):
+                    buffer = ""
+                    location_required = False
+                    async with client.post(
+                        f"{agi_settings.voice_runtime_api_url}/agi/chat/stream", json=body
+                    ) as response:
+                        response.raise_for_status()
+                        async for raw in response.content.iter_any():
+                            buffer += raw.decode("utf-8")
+                            while "\n\n" in buffer:
+                                frame, buffer = buffer.split("\n\n", 1)
+                                parsed = _parse_sse_frame(frame)
+                                if not parsed:
+                                    continue
+                                event, payload = parsed
+                                if payload.get("session_uuid"):
+                                    self.session_uuid = payload["session_uuid"]
+                                published_payload = dict(payload)
+                                if self.session_uuid:
+                                    published_payload["session_uuid"] = self.session_uuid
+                                if event == "content" and first_content_at is None:
+                                    first_content_at = time.perf_counter()
+                                    published_payload["voice_latency"] = {
+                                        "runtime_first_content_ms": round(
+                                            (first_content_at - request_started) * 1000
+                                        )
+                                    }
+                                await self._publish_runtime_event(event, published_payload)
+                                if event == "location_required":
+                                    location_required = True
+                                elif event == "content" and payload.get("content"):
+                                    streamed_content = True
+                                    spoken_content = speech_filter.feed(str(payload["content"]))
+                                    if spoken_content:
+                                        yield spoken_content
+                                elif event == "message_end":
+                                    completed = True
+                                    if payload.get("answer") and not streamed_content:
+                                        # Direct responses often arrive only at message_end.
+                                        spoken_answer = speech_filter.feed(str(payload["answer"]))
+                                        spoken_answer += speech_filter.flush()
+                                        if spoken_answer:
+                                            yield spoken_answer
+                                elif event == "error":
+                                    raise RuntimeError(payload.get("message") or "sophie_runtime_error")
+                    if location_required and attempt == 0:
+                        # The text UI retries the same request without location
+                        # when browser geolocation is unavailable. Voice calls
+                        # cannot open a permission prompt, so use the same safe
+                        # fallback and let Sophie ask for a city if necessary.
+                        body["location_denied"] = True
+                        continue
+                    break
+                trailing_content = speech_filter.flush()
+                if trailing_content:
+                    yield trailing_content
         except asyncio.CancelledError:
             if self.active_request_id and not completed:
                 await self._cancel_runtime(self.active_request_id)
@@ -611,7 +780,11 @@ class SophieRuntimeAgent(Agent):
             logger.warning("Failed to cancel Sophie runtime request %s", request_id)
 
 
-server = AgentServer(host="127.0.0.1", port=8081)
+# LiveKit Agents otherwise copies HTTP(S)_PROXY directly into its worker
+# WebSocket and ignores NO_PROXY. Sophie always connects this worker to the
+# loopback-only LiveKit server, so an explicit None is required on machines
+# that use a system proxy for public internet traffic.
+server = AgentServer(host="127.0.0.1", port=8081, http_proxy=None)
 
 
 @server.rtc_session(agent_name=agi_settings.livekit_agent_name)
@@ -626,17 +799,36 @@ async def entrypoint(ctx: JobContext) -> None:
     agent = SophieRuntimeAgent(ctx=ctx, metadata=metadata)
     session = AgentSession(
         vad=silero.VAD.load(
-            min_speech_duration=0.12,
-            min_silence_duration=0.3,
-            prefix_padding_duration=0.3,
+            min_speech_duration=0.16,
+            min_silence_duration=0.45,
+            prefix_padding_duration=0.35,
         ),
-        turn_detection=inference.TurnDetector(version="v1-mini"),
-        min_endpointing_delay=0.25,
-        max_endpointing_delay=1.2,
-        allow_interruptions=True,
-        min_interruption_duration=0.12,
-        false_interruption_timeout=1.0,
-        resume_false_interruption=True,
+        turn_handling={
+            "turn_detection": inference.TurnDetector(version="v1-mini"),
+            "endpointing": {
+                "mode": "dynamic",
+                # ASR intentionally waits for a natural pause before emitting
+                # FINAL_TRANSCRIPT. Keep endpointing behind that deadline so
+                # LiveKit never commits an empty turn just before STT arrives.
+                "min_delay": 0.85,
+                "max_delay": 1.8,
+                "alpha": 0.75,
+            },
+            "interruption": {
+                "enabled": True,
+                "mode": "vad",
+                "min_duration": 0.4,
+                "min_words": 1,
+                "resume_false_interruption": True,
+                "false_interruption_timeout": 1.2,
+                "backchannel_boundary": (1.2, 0.8),
+            },
+            "preemptive_generation": {
+                "enabled": False,
+                "preemptive_tts": False,
+            },
+        },
+        aec_warmup_duration=0.8,
     )
 
     @ctx.room.on("data_received")
@@ -681,4 +873,8 @@ async def entrypoint(ctx: JobContext) -> None:
 
 
 if __name__ == "__main__":
+    # AgentServer's own proxy option does not propagate to native RTC job
+    # subprocesses. Clear proxy variables before the pool is created so room
+    # signaling reaches the loopback LiveKit server directly.
+    disable_loopback_livekit_proxies()
     cli.run_app(server)

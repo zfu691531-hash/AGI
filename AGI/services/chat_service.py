@@ -52,6 +52,7 @@ _MEMORY_POSTPROCESS_EXECUTOR = ThreadPoolExecutor(
     thread_name_prefix="agi-memory-postprocess",
 )
 _MEMORY_POSTPROCESS_SLOTS = threading.BoundedSemaphore(8)
+_VOICE_CITATION_TOKEN = re.compile(r"\s*\[\s*K?\d+\s*\]\s*", re.IGNORECASE)
 
 
 class AGIChatService:
@@ -156,7 +157,7 @@ class AGIChatService:
         knowledge_sources = self._knowledge_sources(knowledge)
         sources.extend(knowledge_sources)
         decision = self._decision_for_context(decision, context_pack)
-        chat_provider, fallback_provider = self._providers_for_decision(decision)
+        chat_provider, fallback_provider = self._providers_for_request(decision, req)
         context_text = self.context_assembler.compile(
             context_pack,
             for_cloud=decision.route is not ProcessingRoute.LOCAL_MODEL,
@@ -213,6 +214,7 @@ class AGIChatService:
             answer = self.agent_request_runtime.enforce_output_contract(
                 answer, resolved_agent,
             )
+            answer = self._sanitize_realtime_voice_answer(answer, req, knowledge)
             duration_ms = int((time.time() - started) * 1000)
             sources = self._validated_cited_sources(answer, sources)
             if decision.route is ProcessingRoute.CLOUD_SEARCH:
@@ -477,7 +479,7 @@ class AGIChatService:
         knowledge_sources = self._knowledge_sources(knowledge)
         sources.extend(knowledge_sources)
         decision = self._decision_for_context(decision, context_pack)
-        chat_provider, fallback_provider = self._providers_for_decision(decision)
+        chat_provider, fallback_provider = self._providers_for_request(decision, req)
         context_text = self.context_assembler.compile(
             context_pack,
             for_cloud=decision.route is not ProcessingRoute.LOCAL_MODEL,
@@ -576,6 +578,7 @@ class AGIChatService:
             answer = self.agent_request_runtime.enforce_output_contract(
                 answer, resolved_agent,
             )
+            answer = self._sanitize_realtime_voice_answer(answer, req, knowledge)
             request_control_service.raise_if_cancelled(req.client_request_id)
             duration_ms = int((time.time() - started) * 1000)
             sources = self._validated_cited_sources(answer, sources)
@@ -769,9 +772,10 @@ class AGIChatService:
         return "\n".join(
             [
                 "你是 Sophie，正在与用户实时语音通话。",
-                "直接、自然地回答；除非用户要求展开，控制在一到三个短句。",
-                "先用不超过十二个汉字的短句给出结论并加句号，方便立即播报。",
-                "只用自然口语和中文标点，不要使用 Markdown。",
+                "像熟悉的真人助手一样接话：先回应用户真正想表达的意思，不复述问题，不使用固定开场白。",
+                "除非用户要求展开，通常用一到三个自然口语句回答；句子长短随语义变化，不要为了播报而把完整意思拆碎。",
+                "用户停顿、改口或使用嗯、然后、对了等口语连接词时，结合完整上下文理解，不要把片段当成独立问题。",
+                "只用自然口语和中文标点，不要使用 Markdown、表情符号或分段空行。",
                 "保留当前会话上下文，遵守 Runtime 的 Agent、工具、权限与记忆决定。",
                 runtime,
             ]
@@ -1172,6 +1176,20 @@ class AGIChatService:
             return create_chat_provider("qwen"), create_chat_provider("deepseek")
         return create_chat_provider("deepseek"), create_chat_provider("qwen")
 
+    def _providers_for_request(self, decision: RouteDecision, req: ChatRequest):
+        """Use the low-latency voice model only for ordinary live conversation."""
+        configured = str(agi_settings.realtime_voice_llm_model or "").strip()
+        if (
+            req.input_type == "realtime_voice"
+            and decision.route is ProcessingRoute.CLOUD_FAST
+            and configured
+            and configured != "cloud-auto"
+        ):
+            if configured.lower().startswith("deepseek"):
+                return create_chat_provider("deepseek", configured), create_chat_provider("qwen")
+            return create_chat_provider("qwen", configured), create_chat_provider("deepseek")
+        return self._providers_for_decision(decision)
+
     @staticmethod
     def _provider_options(decision: RouteDecision, req: ChatRequest) -> dict:
         if decision.route is ProcessingRoute.CLOUD_SEARCH:
@@ -1180,7 +1198,29 @@ class AGIChatService:
                 "enable_search": True,
                 "search_options": {"forced_search": True},
             }
-        return {"enable_thinking": req.is_thinking, "enable_search": False}
+        options = {"enable_thinking": req.is_thinking, "enable_search": False}
+        if req.input_type == "realtime_voice" and decision.route is ProcessingRoute.CLOUD_FAST:
+            # Keep ordinary spoken replies responsive and conversational. Tool,
+            # search and reasoning routes retain their existing token budgets.
+            options.update({"temperature": 0.45, "max_tokens": 220})
+        return options
+
+    @staticmethod
+    def _sanitize_realtime_voice_answer(
+        answer: str,
+        req: ChatRequest,
+        knowledge: RetrievalResult,
+    ) -> str:
+        if req.input_type != "realtime_voice":
+            return answer
+        sanitized = answer
+        if not getattr(knowledge, "citations", ()):
+            sanitized = _VOICE_CITATION_TOKEN.sub("", sanitized)
+        # Voice answers are shown in the normal chat as one conversational
+        # response. Paragraph breaks add no meaning to speech and can cause
+        # awkward pauses or fragmented bubbles.
+        sanitized = re.sub(r"\s*[\r\n]+\s*", "", sanitized)
+        return re.sub(r"\s+([，。！？；：,.!?;:])", r"\1", sanitized).strip()
 
     @staticmethod
     def _provider_name(provider) -> str:

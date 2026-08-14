@@ -9,6 +9,7 @@ from Sophie.settings.model_providers import (
     ModelProviderSettingsService,
     ProjectEnvFile,
 )
+from Sophie.settings.keychain import clear_hydrated_key
 from Sophie.settings.schemas import ModelProviderTestRequest, ModelProviderUpdate
 
 
@@ -49,6 +50,56 @@ class ModelProviderSettingsServiceTest(unittest.TestCase):
         self.assertEqual(values["DEEPSEEK_API_KEY"], "sk-new-secret")
         self.assertTrue(result.restart_required)
         self.assertEqual(stat.S_IMODE(self.env_path.stat().st_mode), 0o600)
+
+    def test_available_keychain_replaces_plaintext_project_secret(self):
+        class MemoryCredentialStore:
+            available = True
+
+            def __init__(self):
+                self.values = {}
+
+            def get(self, account):
+                return self.values.get(account)
+
+            def set(self, account, secret):
+                self.values[account] = secret
+
+            def delete(self, account):
+                self.values.pop(account, None)
+
+        store = MemoryCredentialStore()
+        environment = {}
+        env_file = ProjectEnvFile(self.env_path, process_environment=environment)
+        service = ModelProviderSettingsService(env_file, credential_store=store)
+        try:
+            result = service.update(
+                "deepseek",
+                ModelProviderUpdate(
+                    base_url="https://api.deepseek.com",
+                    model="deepseek-chat",
+                    api_key_action="replace",
+                    api_key="sk-keychain-only",
+                ),
+            )
+
+            self.assertEqual(store.values, {"deepseek": "sk-keychain-only"})
+            self.assertNotIn("DEEPSEEK_API_KEY", env_file.values())
+            self.assertEqual(result.credential_source, "macos_keychain")
+            self.assertIn("钥匙串", result.storage_location)
+            self.assertNotIn("sk-keychain-only", result.model_dump_json())
+
+            cleared = service.update(
+                "deepseek",
+                ModelProviderUpdate(
+                    base_url="https://api.deepseek.com",
+                    model="deepseek-chat",
+                    api_key_action="clear",
+                ),
+            )
+            self.assertEqual(store.values, {})
+            self.assertFalse(cleared.api_key_configured)
+        finally:
+            clear_hydrated_key("DEEPSEEK_API_KEY")
 
     def test_update_removes_duplicate_managed_entries(self):
         self.env_path.write_text(
@@ -113,6 +164,27 @@ class ModelProviderSettingsServiceTest(unittest.TestCase):
                     api_key="replacement",
                 ),
             )
+
+    def test_dotenv_injected_value_is_still_treated_as_editable_project_config(self):
+        self.env_path.write_text(
+            'DEEPSEEK_BASE_URL="https://api.deepseek.com"\n'
+            'DEEPSEEK_DEFAULT_MODEL="deepseek-chat"\n'
+            'DEEPSEEK_API_KEY="dotenv-secret"\n',
+            encoding="utf-8",
+        )
+        service = ModelProviderSettingsService(ProjectEnvFile(
+            self.env_path,
+            process_environment={
+                "DEEPSEEK_BASE_URL": "https://api.deepseek.com",
+                "DEEPSEEK_DEFAULT_MODEL": "deepseek-chat",
+                "DEEPSEEK_API_KEY": "dotenv-secret",
+            },
+        ))
+
+        state = service.get("deepseek")
+
+        self.assertEqual(state.credential_source, "project_env")
+        self.assertEqual(state.process_managed_fields, [])
 
     def test_invalid_secret_is_rejected_at_service_boundary(self):
         with self.assertRaisesRegex(ModelProviderConfigurationError, "invalid_api_key"):

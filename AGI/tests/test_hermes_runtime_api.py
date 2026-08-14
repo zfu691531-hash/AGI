@@ -1,3 +1,5 @@
+import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -19,6 +21,7 @@ class FakeRuntime:
         self.invocation = None
         self.approvals = []
         self.stops = []
+        self.interrupted = False
 
     def inspect(self):
         return RuntimeCapabilities(runtime_id=self.runtime_id, available=True, status="ready")
@@ -38,6 +41,9 @@ class FakeRuntime:
 
     def close(self):
         self.closed = True
+
+    def interrupt_event_stream(self):
+        self.interrupted = True
 
 
 def _client():
@@ -163,6 +169,54 @@ def test_supervised_run_can_resolve_approval_and_stop():
     assert stopped.status_code == 200
     assert stop_runtime.stops == ["run_12345"]
     assert stop_runtime.closed is True
+
+
+def test_stop_interrupts_the_matching_active_sse_run():
+    class BlockingRuntime(FakeRuntime):
+        def __init__(self):
+            super().__init__()
+            self.started = threading.Event()
+            self.released = threading.Event()
+
+        def stream(self, invocation):
+            self.invocation = invocation
+            self.started.set()
+            yield RunEvent(event="run.started", data={"run_id": "run_active"})
+            self.released.wait(timeout=2)
+            yield RunEvent(event="run.cancelled", data={"run_id": "run_active"})
+
+        def stop(self, run_id):
+            event = super().stop(run_id)
+            self.released.set()
+            return event
+
+        def interrupt_event_stream(self):
+            super().interrupt_event_stream()
+            self.released.set()
+
+    runtime = BlockingRuntime()
+    client = _client()
+    result = {}
+    with patch(
+        "AGI.api.hermes_runtime_router.create_hermes_runtime_from_environment",
+        return_value=runtime,
+    ):
+        thread = threading.Thread(
+            target=lambda: result.setdefault(
+                "response",
+                client.post("/sophie/runtime/hermes/runs", json={"message": "observe"}),
+            )
+        )
+        thread.start()
+        assert runtime.started.wait(timeout=1)
+        time.sleep(0.05)
+        stopped = client.post("/sophie/runtime/hermes/runs/run_active/stop")
+        thread.join(timeout=2)
+
+    assert stopped.status_code == 200
+    assert runtime.interrupted is True
+    assert thread.is_alive() is False
+    assert "event: run.cancelled" in result["response"].text
 
 
 def test_desktop_api_rejects_primary_mode_instead_of_bypassing_rollout_guardrails():

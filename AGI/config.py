@@ -36,7 +36,7 @@ class AGISettings(BaseEnvSettings):
     voice_asr_binary_path: str = ""
     voice_asr_model_path: str = ""
     voice_streaming_asr_model_path: str = "~/.cache/sophie/models/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12"
-    voice_streaming_endpoint_silence_seconds: float = 0.4
+    voice_streaming_endpoint_silence_seconds: float = 0.7
     voice_streaming_decoding_method: str = "modified_beam_search"
     voice_streaming_hotwords_path: str = ""
     voice_ffmpeg_path: str = "ffmpeg"
@@ -62,7 +62,7 @@ class AGISettings(BaseEnvSettings):
     livekit_api_key: str = "devkey"
     livekit_api_secret: str = "secret"
     livekit_agent_name: str = "sophie-realtime-voice"
-    realtime_voice_llm_model: str = "cloud-auto"
+    realtime_voice_llm_model: str = "qwen-plus"
     livekit_session_ttl_seconds: int = 3600
     voice_runtime_api_url: str = "http://127.0.0.1:8020"
     sophie_ui_url: str = "http://127.0.0.1:3020"

@@ -73,7 +73,17 @@ export function RealtimeVoiceConversation({
   const remoteAudioRef = useRef<HTMLMediaElement[]>([]);
   const activeRef = useRef(false);
   const pausedRef = useRef(false);
+  const voiceReadyRef = useRef(false);
+  const readinessTimerRef = useRef<number | null>(null);
+  const runtimeSessionRef = useRef<string | undefined>(sessionUuid);
   const desktopPendingApprovalRef = useRef(false);
+
+  const clearReadinessTimer = () => {
+    if (readinessTimerRef.current !== null) {
+      window.clearTimeout(readinessTimerRef.current);
+      readinessTimerRef.current = null;
+    }
+  };
 
   const updateDesktopPendingApproval = (pending: boolean) => {
     desktopPendingApprovalRef.current = pending;
@@ -86,8 +96,10 @@ export function RealtimeVoiceConversation({
   };
 
   const stopSession = async (notify = true) => {
+    clearReadinessTimer();
     activeRef.current = false;
     pausedRef.current = false;
+    voiceReadyRef.current = false;
     const room = roomRef.current;
     roomRef.current = null;
     if (room) {
@@ -133,7 +145,12 @@ export function RealtimeVoiceConversation({
     try {
       const packet = JSON.parse(new TextDecoder().decode(payload)) as RuntimePacket;
       const body = packet.payload || {};
+      if (typeof body.session_uuid === 'string' && body.session_uuid) {
+        runtimeSessionRef.current = body.session_uuid;
+      }
       if (packet.event === 'voice_ready') {
+        voiceReadyRef.current = true;
+        clearReadinessTimer();
         setTransport(`${String(body.transport || 'livekit-webrtc')} · ${String(body.asr || '本地 ASR')} · ${String(body.tts || '本地音色')}`);
         if (typeof body.desktop_control_enabled === 'boolean') setDesktopControlEnabled(body.desktop_control_enabled);
         setPhase('listening');
@@ -164,11 +181,14 @@ export function RealtimeVoiceConversation({
         onNotice(packet.event.endsWith('cancelled') ? '电脑任务已停止。' : '电脑任务未完成，已安全停止。');
       } else if (packet.event === 'message_start') {
         setPhase('thinking');
+      } else if (packet.event === 'location_required') {
+        setPhase('thinking');
+        onNotice('实时通话无法直接读取浏览器定位；我会继续询问需要的城市。');
       } else if (packet.event === 'content') {
         setPhase('speaking');
       } else if (packet.event === 'message_end') {
-        const nextSession = body.session_uuid;
-        if (typeof nextSession === 'string' && nextSession) onSessionCommitted(nextSession);
+        const nextSession = runtimeSessionRef.current;
+        if (nextSession) onSessionCommitted(nextSession);
       } else if (packet.event === 'error') {
         onNotice(String(body.message || '实时语音请求失败，请再说一次。'));
         setPhase('listening');
@@ -219,12 +239,20 @@ export function RealtimeVoiceConversation({
       await room.connect(credentials.url, credentials.token, { autoSubscribe: true });
       activeRef.current = true;
       pausedRef.current = false;
+      voiceReadyRef.current = false;
       await room.localParticipant.setMicrophoneEnabled(true, {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
       });
-      setPhase('listening');
+      setPhase('connecting');
+      readinessTimerRef.current = window.setTimeout(() => {
+        if (!activeRef.current || voiceReadyRef.current) return;
+        void stopSession(false).then(() => {
+          setPhase('error');
+          onNotice('实时语音 Agent 未能加入通话，请检查本机 LiveKit 日志后重试。');
+        });
+      }, 15_000);
     } catch (error) {
       await stopSession(false);
       setPhase('error');
@@ -274,6 +302,10 @@ export function RealtimeVoiceConversation({
       );
     }
   };
+
+  useEffect(() => {
+    runtimeSessionRef.current = sessionUuid;
+  }, [sessionUuid]);
 
   useEffect(() => {
     if (active || !roomRef.current) return;

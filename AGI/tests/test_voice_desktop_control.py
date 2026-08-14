@@ -68,6 +68,45 @@ async def _wait_for(predicate, timeout: float = 1.0) -> None:
 
 def test_voice_command_normalization_and_sse_parsing_are_deterministic():
     assert normalize_voice_command(" 确认，允许！ ") == "确认允许"
+
+
+def test_livekit_loopback_worker_does_not_route_through_system_proxy():
+    from Sophie.voice.livekit_agent import (
+        SophieSherpaRecognizeStream,
+        RealtimeSpeechTextFilter,
+        disable_loopback_livekit_proxies,
+        normalize_realtime_transcript,
+        server,
+    )
+
+    assert server._http_proxy is None
+    environment = {
+        "LIVEKIT_URL": "ws://127.0.0.1:7880",
+        "HTTP_PROXY": "http://proxy.invalid:8080",
+        "HTTPS_PROXY": "http://proxy.invalid:8080",
+        "ALL_PROXY": "socks5://proxy.invalid:1080",
+        "UNRELATED": "preserved",
+    }
+    assert disable_loopback_livekit_proxies(environment) is True
+    assert environment == {
+        "LIVEKIT_URL": "ws://127.0.0.1:7880",
+        "UNRELATED": "preserved",
+    }
+    remote_environment = {
+        "LIVEKIT_URL": "wss://voice.example.com",
+        "HTTPS_PROXY": "http://proxy.invalid:8080",
+    }
+    assert disable_loopback_livekit_proxies(remote_environment) is False
+    assert "HTTPS_PROXY" in remote_environment
+    assert normalize_realtime_transcript("你 并非 是回答语音测试成功") == "你并非是回答语音测试成功"
+    assert normalize_realtime_transcript("hello world 你好 世界") == "hello world 你好世界"
+    assert SophieSherpaRecognizeStream._merge_transcript("打开浏览器搜索", "搜索上海天气") == "打开浏览器搜索上海天气"
+    speech_filter = RealtimeSpeechTextFilter()
+    assert speech_filter.feed("先休息[ K") == "先休息"
+    assert speech_filter.feed("1 ]，再继续。") == "，再继续。"
+    assert speech_filter.feed("别着急 [") == "别着急"
+    assert speech_filter.feed("2]。") == "。"
+    assert speech_filter.flush() == ""
     assert parse_sse_frame('event: run.started\ndata: {"run_id":"run_1"}') == (
         "run.started",
         {"run_id": "run_1"},

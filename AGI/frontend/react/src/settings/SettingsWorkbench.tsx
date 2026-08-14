@@ -167,6 +167,7 @@ export function SettingsWorkbench({ onNavigate }: { onNavigate: (path: string) =
         {active === 'runtime' && <RuntimeSettings
           values={values}
           data={data}
+          capabilities={capabilities}
           diagnostics={diagnostics}
           onChange={change}
           onRefreshDiagnostics={refreshDiagnostics}
@@ -385,13 +386,25 @@ function PrivacySettings({ values, onChange, dataRetentionMessage }: {
   </>;
 }
 
-function RuntimeSettings({ values, data, diagnostics, onChange, onRefreshDiagnostics }: {
+function RuntimeSettings({ values, data, capabilities, diagnostics, onChange, onRefreshDiagnostics }: {
   values: SophieSettingsValues;
   data?: SophieSettingsResponse;
+  capabilities?: AGICapabilities;
   diagnostics?: SophieDiagnostics;
   onChange: <K extends keyof SophieSettingsValues>(key: K, value: SophieSettingsValues[K]) => void;
   onRefreshDiagnostics: () => void;
 }) {
+  const runtimeItems = [
+    ['文字对话', capabilities?.chat],
+    ['Agent 与组件', capabilities?.agents],
+    ['知识库', capabilities?.knowledge],
+    ['个人记忆', capabilities?.memory],
+    ['数据集', capabilities?.datasets],
+    ['Hermes 电脑控制', capabilities?.hermes_desktop],
+    ['自动化任务', capabilities?.automation],
+    ['账号与凭据', capabilities?.credentials],
+    ['办公连接', capabilities?.office_connectors],
+  ] as const;
   return <>
     <SectionHeading eyebrow="RUNTIME & DIAGNOSTICS" title="运行与诊断" description="常用行为偏好保存在当前本地用户的 MySQL 设置记录中；标为“规划中”的选项尚不改变 Runtime。" />
     <SettingRow title="回答信息密度" description="选择 Sophie 日常回答的篇幅偏好。">
@@ -418,6 +431,15 @@ function RuntimeSettings({ values, data, diagnostics, onChange, onRefreshDiagnos
       </select>
       <CapabilityNote status="planned">{data?.capabilities.notifications?.message || '偏好已保存，通知能力尚未接入。'}</CapabilityNote>
     </SettingRow>
+    <section className="diagnostics-card capability-readiness-card">
+      <header><div><h3>核心能力自检</h3><p>状态来自当前机器的真实依赖探测；“部分可用”表示已有准备流程但缺少执行器。</p></div></header>
+      <div className="runtime-grid">{runtimeItems.map(([label, item]) => <article className="runtime-card" key={label}>
+        <header><Activity size={17} /><StatusPill ready={item?.enabled}>{item?.status === 'planned' ? '未实现' : item?.status === 'partial' ? '部分可用' : item?.enabled ? '可用' : '未就绪'}</StatusPill></header>
+        <h3>{label}</h3>
+        <p>{item?.reason || (item?.enabled ? '当前运行依赖已就绪。' : '尚未取得能力状态。')}</p>
+        {item?.provider && <dl><div><dt>服务链</dt><dd>{item.provider}</dd></div></dl>}
+      </article>)}</div>
+    </section>
     <section className="diagnostics-card">
       <header><div><h3>本机诊断</h3><p>仅展示脱敏运行状态，不显示密钥或请求正文。</p></div><button type="button" className="quiet-button" onClick={onRefreshDiagnostics}><RefreshCw size={15} />刷新</button></header>
       <div className="diagnostic-items">

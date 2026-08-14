@@ -43,7 +43,11 @@ class NeuralTtsError(RuntimeError):
 
 class NeuralTtsService:
     def __init__(self) -> None:
-        self._lock = threading.RLock()
+        # A synthesis iterator is advanced through asyncio.to_thread and may
+        # resume on a different executor thread.  Lock is intentionally used
+        # instead of the thread-owned RLock so the streaming context can be
+        # released safely after the final chunk.
+        self._lock = threading.Lock()
         self._process: subprocess.Popen[str] | None = None
         self._log_handle = None
         self._worker_kind: str | None = None

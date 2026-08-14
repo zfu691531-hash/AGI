@@ -141,3 +141,5 @@ def init_agi_tables() -> None:
 
     if not AGIDataset.ensure_schema_compatibility():
         logger.warning("AGI dataset schema compatibility migration may have failed")
+    if not AGITask.ensure_schema_compatibility():
+        logger.warning("AGI task automation schema compatibility migration may have failed")

@@ -64,11 +64,14 @@ class AGITask(AGIBaseDBModel):
       `status` VARCHAR(20) DEFAULT 'open',
       `source_text` MEDIUMTEXT,
       `metadata_json` MEDIUMTEXT,
+      `due_at` DATETIME,
+      `triggered_at` DATETIME,
       `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (`id`),
       UNIQUE KEY `uk_task_uuid` (`task_uuid`),
       KEY `idx_user_status` (`user_id`, `status`),
+      KEY `idx_task_due` (`status`, `due_at`, `triggered_at`),
       KEY `idx_session_created` (`session_uuid`, `created_at`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AGI lightweight tasks';
     """
@@ -81,6 +84,8 @@ class AGITask(AGIBaseDBModel):
     status: str = Field("open", description="open|done")
     source_text: Optional[str] = Field(None, description="Source text")
     metadata_json: Optional[str] = Field(None, description="Metadata JSON")
+    due_at: Optional[datetime] = Field(None, description="UTC time for automatic activation")
+    triggered_at: Optional[datetime] = Field(None, description="UTC time when automation activated")
     created_at: Optional[datetime] = Field(None, description="Created time")
     updated_at: Optional[datetime] = Field(None, description="Updated time")
 
@@ -122,6 +127,8 @@ class AGITask(AGIBaseDBModel):
             "session_uuid": self.session_uuid,
             "source_text": self.source_text,
             "metadata": metadata,
+            "due_at": f"{self.due_at.isoformat()}Z" if self.due_at else None,
+            "triggered_at": f"{self.triggered_at.isoformat()}Z" if self.triggered_at else None,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -132,3 +139,52 @@ class AGITask(AGIBaseDBModel):
         if status:
             filters["status"] = status
         return cls.find_by(limit=limit, offset=offset, order_by="created_at", order="DESC", **filters)
+
+    @classmethod
+    def ensure_schema_compatibility(cls) -> bool:
+        """Expand task storage for durable, restart-safe time triggers."""
+        db = cls.get_db_connection()
+        if db is None:
+            return False
+        columns = db.execute("SHOW COLUMNS FROM agi_tasks")
+        names = {row.get("Field") for row in columns}
+        additions = (
+            ("due_at", "ALTER TABLE agi_tasks ADD COLUMN due_at DATETIME AFTER metadata_json"),
+            ("triggered_at", "ALTER TABLE agi_tasks ADD COLUMN triggered_at DATETIME AFTER due_at"),
+        )
+        for name, sql in additions:
+            if name not in names and db.execute(sql) == -1:
+                return False
+        indexes = db.execute("SHOW INDEX FROM agi_tasks")
+        if not any(row.get("Key_name") == "idx_task_due" for row in indexes):
+            if db.execute(
+                "ALTER TABLE agi_tasks ADD INDEX idx_task_due (status, due_at, triggered_at)"
+            ) == -1:
+                return False
+        return True
+
+    @classmethod
+    def claim_due_tasks(cls, now: datetime, limit: int = 50) -> list[str]:
+        """Atomically activate tasks whose persisted UTC deadline has arrived."""
+        db = cls.get_db_connection()
+        if db is None:
+            return []
+        rows = db.execute(
+            "SELECT task_uuid FROM agi_tasks "
+            "WHERE status = %s AND due_at IS NOT NULL AND due_at <= %s "
+            "AND triggered_at IS NULL ORDER BY due_at ASC LIMIT %s",
+            ("scheduled", now, limit),
+        )
+        claimed: list[str] = []
+        for row in rows:
+            task_uuid = row.get("task_uuid")
+            if not isinstance(task_uuid, str):
+                continue
+            affected = db.execute(
+                "UPDATE agi_tasks SET status = %s, triggered_at = %s "
+                "WHERE task_uuid = %s AND status = %s AND triggered_at IS NULL",
+                ("in_progress", now, task_uuid, "scheduled"),
+            )
+            if affected == 1:
+                claimed.append(task_uuid)
+        return claimed

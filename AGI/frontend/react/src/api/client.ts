@@ -410,7 +410,7 @@ export async function listTasks(status?: Task['status']) {
   return res.data;
 }
 
-export async function createTask(body: { title: string; next_step?: string }) {
+export async function createTask(body: { title: string; next_step?: string; due_at?: string }) {
   const res = await request<ApiEnvelope<Task>>('/agi/tasks', {
     method: 'POST',
     body: JSON.stringify(body),
@@ -418,7 +418,7 @@ export async function createTask(body: { title: string; next_step?: string }) {
   return res.data;
 }
 
-export async function updateTask(taskUuid: string, body: { status: Task['status'] | 'dismissed'; next_step?: string; failure_reason?: string }) {
+export async function updateTask(taskUuid: string, body: { status: Task['status'] | 'dismissed'; next_step?: string; failure_reason?: string; due_at?: string }) {
   const res = await request<ApiEnvelope<Task>>(`/agi/tasks/${encodeURIComponent(taskUuid)}`, { method: 'PATCH', body: JSON.stringify(body) });
   return res.data;
 }

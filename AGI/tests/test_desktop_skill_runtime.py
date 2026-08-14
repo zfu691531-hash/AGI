@@ -17,6 +17,18 @@ def test_published_browser_skill_extracts_query_and_builds_direct_cua_command():
     )
 
 
+def test_published_browser_skill_accepts_natural_spoken_search_phrase():
+    match = match_desktop_skill(
+        "帮我打开浏览器搜索今天上海天气",
+        build_code_default_snapshot(),
+    )
+
+    assert match is not None
+    assert match.implementation_ref == "desktop_browser_search"
+    assert match.arguments == {"query": "今天上海天气"}
+    assert match.direct_command is not None
+
+
 def test_wechat_skill_renders_only_the_published_bounded_procedure():
     match = match_desktop_skill("打开微信跟文件传输助手聊天", build_code_default_snapshot())
 

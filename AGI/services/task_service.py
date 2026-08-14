@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from typing import Optional
 
 from AGI.models.db.productivity import AGITask
@@ -28,6 +29,7 @@ class AGITaskService:
         session_uuid: Optional[str] = None,
         source_text: Optional[str] = None,
         next_step: Optional[str] = None,
+        due_at: Optional[datetime] = None,
     ) -> dict:
         task = AGITask(
             user_id=user_id,
@@ -36,6 +38,7 @@ class AGITaskService:
             source_text=source_text,
             status="scheduled",
             metadata_json=self._metadata(next_step=next_step, suggested_by="manual"),
+            due_at=self._utc_naive(due_at),
         )
         task.save()
         return task.to_public_dict()
@@ -84,6 +87,7 @@ class AGITaskService:
         status: str,
         next_step: Optional[str] = None,
         failure_reason: Optional[str] = None,
+        due_at: Optional[datetime] = None,
     ) -> Optional[dict]:
         tasks = AGITask.find_by(user_id=user_id, task_uuid=task_uuid, limit=1)
         if not tasks:
@@ -108,13 +112,36 @@ class AGITaskService:
             metadata["failure_reason"] = failure_reason.strip()[:1000]
         elif status == "scheduled":
             metadata.pop("failure_reason", None)
-        task.update(status=status, metadata_json=json.dumps(metadata, ensure_ascii=False))
+        changes = {"status": status, "metadata_json": json.dumps(metadata, ensure_ascii=False)}
+        if status == "scheduled":
+            normalized_due_at = self._utc_naive(due_at)
+            if normalized_due_at is not None:
+                changes["due_at"] = normalized_due_at
+            elif task.due_at and task.due_at <= datetime.now(timezone.utc).replace(tzinfo=None):
+                changes["due_at"] = None
+            changes["triggered_at"] = None
+        task.update(**changes)
         task.status = status
         task.metadata_json = json.dumps(metadata, ensure_ascii=False)
+        for key in ("due_at", "triggered_at"):
+            if key in changes:
+                setattr(task, key, changes[key])
         return task.to_public_dict()
 
     def update_status(self, user_id: str, task_uuid: str, status: str) -> dict:
         return self.update_task(user_id=user_id, task_uuid=task_uuid, status=status) or {}
+
+    def trigger_due_tasks(self, now: Optional[datetime] = None, limit: int = 50) -> list[str]:
+        current = self._utc_naive(now) or datetime.now(timezone.utc).replace(tzinfo=None)
+        return AGITask.claim_due_tasks(current, limit=limit)
+
+    @staticmethod
+    def _utc_naive(value: Optional[datetime]) -> Optional[datetime]:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
 
     @staticmethod
     def _metadata(
